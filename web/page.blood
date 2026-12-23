@@ -301,6 +301,18 @@ priv fn Page.forget_buttons(mut page: Page) {
     page.sounds = 0
 }
 
+/// Takes in how the gamepad is now. Only a button that changed counts, so one that is still held
+/// after it closed a game doesn't press something in the menu.
+pub fn Page.read_gamepad(mut page: Page, pressed: u32, x: f32, y: f32) {
+    let now = kit.read_gamepad(pressed, x, y, page.gamepad)
+    let changed = now ^ page.gamepad
+    page.gamepad = now
+    for i in 0u32..7 {
+        let button = (1u32 << i).to_u8()
+        if changed & button != 0 { page.buttons.press(.Gamepad, button, now & button != 0) }
+    }
+}
+
 /// Moves on to the time of this frame, in milliseconds. True when the screen changed.
 pub fn Page.show_frame(mut page: Page, milliseconds: f64) -> bool {
     let steps = page.clock.steps_at(milliseconds)
@@ -371,6 +383,7 @@ pub fn Page.result_text(page: Page) -> str {
     match page.place {
         .Some(place) if place == 1 => "$points, your best!"
         .Some(place) => "$points, your number $place."
+        .None if page.scores.top() == 0 => "$points."
         .None => "$points. Your best is ${page.scores.top()}."
     }
 }

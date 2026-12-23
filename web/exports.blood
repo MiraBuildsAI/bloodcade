@@ -128,10 +128,7 @@ pub fn c_finger(handle: u64, phase: u32, x: f32, y: f32) {
 
 @export("bc_gamepad")
 pub fn c_gamepad(handle: u64, pressed: u32, x: f32, y: f32) {
-    std.hot.with_box_mut<Page, ()>(handle) { mut page =>
-        page.gamepad = kit.read_gamepad(pressed, x, y, page.gamepad)
-        page.buttons.set(.Gamepad, page.gamepad)
-    }
+    std.hot.with_box_mut<Page, ()>(handle) { mut page => page.read_gamepad(pressed, x, y) }
 }
 
 /// Gets sound number `sound` of a game ready, or its music for -1, and says how many samples it has.

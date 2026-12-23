@@ -141,6 +141,26 @@ test "pausing stops the game, and it goes on where it was" {
     assert visit.page.mode is .Running && visit.page.state_hash() != hash
 }
 
+test "a gamepad button that is still held doesn't count again in the menu" {
+    let visit = visit()
+    assert visit.page.start(0, 9, "")
+    wait(mut visit, 5)
+    // The lowest bit is the button at the bottom, which is `FIRE`.
+    visit.page.read_gamepad(1, 0.0, 0.0)
+    wait(mut visit, 2)
+    visit.page.close()
+    for _ in 0..5 {
+        visit.page.read_gamepad(1, 0.0, 0.0)
+        wait(mut visit, 1)
+    }
+    assert visit.page.take_menu_buttons() == 0
+    visit.page.read_gamepad(0, 0.0, 0.0)
+    wait(mut visit, 1)
+    visit.page.read_gamepad(1, 0.0, 0.0)
+    wait(mut visit, 1)
+    assert visit.page.take_menu_buttons() == kit.FIRE
+}
+
 test "a game that ends makes its sound once" {
     let visit = visit()
     assert visit.page.start(0, 77, "")
@@ -178,11 +198,14 @@ test "sounds and music come out in pieces, the same as in one" {
 test "the best scores are kept in order and told in words" {
     let visit = visit()
     play_short_game(mut visit, 77)
-    assert visit.page.text(TEXT_SCORES) == "scores1"
+    assert visit.page.text(TEXT_SCORES) == "scores1" && visit.page.text(TEXT_RESULT) == "0 points."
     visit.page.score = 12
     visit.page.place = .Some(1)
     assert visit.page.text(TEXT_RESULT) == "12 points, your best!"
     visit.page.score = 1
     visit.page.place = .Some(3)
     assert visit.page.text(TEXT_RESULT) == "1 point, your number 3."
+    visit.page.scores = kit.Scores.from_bytes("scores1 50 40")
+    visit.page.place = .None
+    assert visit.page.text(TEXT_RESULT) == "1 point. Your best is 50."
 }

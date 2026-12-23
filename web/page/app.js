@@ -187,7 +187,7 @@ const toggleMute = () => {
 // ---- Playing ----
 
 const screen = $('screen').getContext('2d', { alpha: false })
-let current, frame = IDLE, shownPanel = '', lastReplay = ''
+let current, frame = IDLE, shownMode = IDLE, shownPanel = '', lastReplay = ''
 const seed = () => crypto.getRandomValues(new Uint32Array(1))[0]
 
 const enter = (game, isReplay) => {
@@ -252,7 +252,8 @@ const showOver = isWatching => {
   save('scores.' + current.id, scores)
   lastReplay = readText(TEXT.replay)
   showPanel('over', readText(TEXT.resultTitle), readText(TEXT.result), ['again', ...(lastReplay ? ['watch', 'copy'] : []), 'leave'])
-  for (const score of scores.split(' ').slice(1)) {
+  const list = scores.split(' ').slice(1)
+  if (list.length > 1) for (const score of list) {
     const item = document.createElement('li')
     item.textContent = score
     $('scores').append(item)
@@ -277,6 +278,8 @@ const layout = () => {
     else hasPad = false
   }
   $('play').dataset.layout = isWide ? 'wide' : 'tall'
+  $('play').dataset.pad = hasPad ? 'yes' : 'no'
+  $('play').style.setProperty('--stage-width', WIDTH * scale / ratio + 'px')
   $('pad').hidden = !hasPad
   $('keys').hidden = isTouch
   $('stage').style.width = $('screen').style.width = WIDTH * scale / ratio + 'px'
@@ -285,6 +288,13 @@ const layout = () => {
 
 // ---- Buttons ----
 
+const showPauseButton = mode => {
+  if (mode === shownMode) return
+  shownMode = mode
+  $('pause').replaceChildren(icon(mode === PAUSED ? 3 : 2))
+  $('pause').ariaLabel = mode === PAUSED ? 'Go on' : 'Pause'
+  $('pause').disabled = mode === OVER
+}
 const isPlaying = () => current && (frame & 3) === RUNNING
 const moveFocus = by => {
   const root = current ? $('panel') : $('menu')
@@ -393,6 +403,7 @@ const showFrame = time => {
   if (!current) drawCovers(Math.floor(time * 0.06))
   playSounds(blood.bc_sounds(page) >>> 0)
   setMusic(mode === RUNNING)
+  showPauseButton(mode)
   if (mode === PAUSED) showPanel('paused', 'Paused', frame & WATCHING ? 'Hold any key to go faster.' : current.help, ['resume', ...(frame & WATCHING ? [] : ['again']), 'leave'])
   else if (mode === OVER) showOver(!!(frame & WATCHING))
   else if (shownPanel) hidePanel()
