@@ -5,10 +5,10 @@ namespace kit
 
 /// One color: the letter that stands for it in a picture, and its red, green and blue.
 @derive(Copy)
-priv struct Shade { letter: u8, rgb: u32 }
+pub struct Shade { pub letter: u8, pub rgb: u32 }
 
 /// The shared colors, darkest first where it matters. `.` is see-through and has to stay first.
-priv const COLORS: [Shade; 11] = [
+pub const COLORS: [Shade; 11] = [
     Shade { letter: '.', rgb: 0x12070b }
     Shade { letter: 'k', rgb: 0x12070b }
     Shade { letter: 'd', rgb: 0x3b0d18 }

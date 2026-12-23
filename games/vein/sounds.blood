@@ -1,0 +1,48 @@
+/// Every sound in Vein, as text. See `kit/tune.blood` for how to read it.
+namespace vein
+
+priv fn game_sounds() -> Vec<kit.Tune> {
+    [
+        FADED.clone()
+        EAT.clone()
+        FRESH.clone()
+        BURST.clone()
+        WIN.clone()
+    ]
+}
+
+/// A cell that is worth 1 point.
+priv const FADED: kit.Tune = kit.tune(55, [kit.part(.Flute, 60, "e4 b3")])
+priv const EAT: kit.Tune = kit.tune(45, [kit.part(.Reed, 38, "a4 e5")])
+/// A cell worth all 5 points.
+priv const FRESH: kit.Tune = kit.tune(45, [kit.part(.Reed, 38, "a4 e5 a5 c#6")])
+priv const BURST: kit.Tune = kit.tune(90, [
+    kit.sliding_part(.Square, 45, -14, "a4 e4 c4 a3 - -")
+    kit.part(.Noise, 45, "c4 - c3 - - .")
+])
+priv const WIN: kit.Tune = kit.tune(110, [
+    kit.part(.Reed, 40, "a4 c#5 e5 a5 . e5 a5 - - -")
+    kit.part(.Flute, 60, "a3 - a3 - . e3 a3 - - -")
+])
+
+/// A slow swim over a heartbeat: lub-dub, lub-dub.
+priv const MUSIC: kit.Tune = kit.tune(150, [
+    kit.part(.Reed, 15, """
+        a4 - c5 - | e5 - - d5 | c5 - b4 - | a4 - . . |
+        g4 - b4 - | d5 - - c5 | b4 - g4 - | e4 - . . |
+        f4 - a4 - | c5 - - b4 | a4 - f4 - | a4 - . . |
+        e4 - g#4 - | b4 - - a4 | g#4 - b4 - | e5 - . .
+        """)
+    kit.part(.Flute, 42, """
+        a2 a2 . . | . . e3 . | a2 a2 . . | . . c3 . |
+        g2 g2 . . | . . d3 . | e2 e2 . . | . . b2 . |
+        f2 f2 . . | . . c3 . | f2 f2 . . | . . a2 . |
+        e2 e2 . . | . . b2 . | e2 e2 . . | g#2 . b2 .
+        """)
+    kit.part(.Noise, 7, """
+        c5 . . . | c7 . . . | c5 . . . | c7 . . . |
+        c5 . . . | c7 . . . | c5 . . . | c7 . c7 . |
+        c5 . . . | c7 . . . | c5 . . . | c7 . . . |
+        c5 . . . | c7 . . . | c5 . c5 . | c7 . c7 .
+        """)
+])

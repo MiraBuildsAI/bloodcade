@@ -3,7 +3,7 @@ namespace kit
 
 pub const MAX_SCORES: u64 = 5
 /// Goes in front of the saved text, so another layout can be told apart later.
-priv const SCORES_NAME: str = "scores1"
+priv const SCORES_NAME: [u8; 7] = b"scores1"
 
 pub struct Scores { priv best: Vec<u32> }
 
@@ -11,21 +11,25 @@ pub fn Scores.new() -> Scores { Scores { best: [] } }
 
 /// Reads saved scores. A player's browser may hold anything, so a text that doesn't fit gives an
 /// empty list.
-pub fn Scores.from_str(text: str) -> Scores {
+pub fn Scores.from_bytes(text: [u8]) -> Scores {
     let scores = Scores.new()
-    if text.len() > 100 { return scores }
-    let words = text.split(" ")
-    if words.len() < 1 || words.len() > MAX_SCORES + 1 || words[0] != SCORES_NAME { return scores }
-    for i in 1..words.len() {
-        let score = read_number(words[i]) ?? return Scores.new()
+    let start = SCORES_NAME.len()
+    if text.len() > 100 || text.len() < start || !text[0..start].eq(SCORES_NAME) { return scores }
+    let at = start
+    while at < text.len() {
+        let end = at + 1
+        while end < text.len() && text[end] != ' ' { end += 1 }
+        let score = read_number(text[at + 1..end]) ?? return Scores.new()
+        if text[at] != ' ' || scores.best.len() == MAX_SCORES { return Scores.new() }
         let _ = scores.add(score)
+        at = end
     }
     scores
 }
 
 /// The text to save.
 pub fn Scores.to_str(scores: Scores) -> str {
-    let text = SCORES_NAME.clone()
+    let text: str = "scores1"
     for score in scores.best { text.push(" $score") }
     text
 }

@@ -113,9 +113,9 @@ priv fn Screen.draw_picture(mut screen: Screen, art: Picture, x: i32, y: i32, fl
 }
 
 /// How wide `text` is on the screen.
-pub fn text_width(text: str) -> i32 {
+pub fn text_width(text: [u8]) -> i32 {
     let width: i32 = 0
-    for i in 0..text.len() { width += letter_width(text.byte(i)) + 1 }
+    for letter in text { width += letter_width(letter) + 1 }
     if width == 0 { 0 } else { width - 1 }
 }
 
@@ -176,5 +176,32 @@ pub fn Screen.hash(screen: Screen) -> u64 {
 pub fn Screen.to_canvas(screen: Screen, mut out: [u32]) requires out.len() == PIXEL_COUNT {
     for i in 0..out.len() {
         out[i] = CANVAS_COLORS[(screen.pixels[i] & 15).to_u64()]
+    }
+}
+
+/// Writes one line of text on nothing, as canvas pixels, for a button or a title on the page. The
+/// result is `text_width` wide and `TEXT_HEIGHT` high. `out` has to hold that many pixels.
+pub fn write_label(text: [u8], color: u8, mut out: [u32]) requires color < 11 {
+    std.slice.fill(mut out, 0)
+    let width = text_width(text).to_u64()
+    let left: u64 = 0
+    for i in 0..text.len() {
+        if find_letter(text[i]) is .Some(place) {
+            for row in 0..7 {
+                for column in 0..FONT.widths[place].to_u64() {
+                    if FONT.rows[place][row].to_u64() >> column & 1 == 1 {
+                        out[row * width + left + column] = CANVAS_COLORS[color.to_u64()]
+                    }
+                }
+            }
+        }
+        left += letter_width(text[i]).to_u64() + 1
+    }
+}
+
+/// Writes a picture as canvas pixels with nothing behind it. `out` has to hold all its pixels.
+pub fn write_picture(art: Picture, mut out: [u32]) {
+    for i in 0..art.pixels.len() {
+        out[i] = if art.pixels[i] == CLEAR { 0 } else { CANVAS_COLORS[(art.pixels[i] & 15).to_u64()] }
     }
 }

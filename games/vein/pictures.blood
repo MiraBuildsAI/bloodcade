@@ -1,0 +1,150 @@
+/// Every picture in Vein, as text. The letters are the colors in `kit/colors.blood`.
+namespace vein
+
+/// The head: the little drop with eyes, looking right.
+priv const HEAD: kit.Picture = kit.picture("""
+    ....rr....
+    ...rrr....
+    ..oooooo..
+    .opooooor.
+    oppwwowwor
+    oopwkowkor
+    ooowkowkor
+    oooooooorr
+    .ooookoor.
+    ..rrrrrr..
+    """)
+
+priv const HEAD_UP: kit.Picture = kit.picture("""
+    ....rr....
+    ...rrr....
+    ..oooooo..
+    .opooooor.
+    oppwkowkor
+    oopwkowkor
+    ooowwowwor
+    oooooooorr
+    .ooookoor.
+    ..rrrrrr..
+    """)
+
+priv const HEAD_DOWN: kit.Picture = kit.picture("""
+    ....rr....
+    ...rrr....
+    ..oooooo..
+    .opooooor.
+    oppooooror
+    oopwwowwor
+    ooowkowkor
+    ooowkowkrr
+    .ooookoor.
+    ..rrrrrr..
+    """)
+
+/// The head once it has hit something.
+priv const HEAD_DAZED: kit.Picture = kit.picture("""
+    ....rr....
+    ...rrr....
+    ..oooooo..
+    .opooooor.
+    oppkokkokr
+    oopokookor
+    oookokkokr
+    oooooooorr
+    .oookkkor.
+    ..rrrrrr..
+    """)
+
+/// A cell in its five states, from worth 1 to worth 5. A fresher cell is bigger and brighter, so
+/// the difference doesn't depend on telling colors apart.
+priv const FOODS: [kit.Picture; 5] = [
+    kit.picture("""
+        ........
+        ........
+        ..mmmm..
+        ..mddm..
+        ..mddm..
+        ..mmmm..
+        ........
+        ........
+        """)
+    kit.picture("""
+        ........
+        ..rrrr..
+        .rmmmmr.
+        .rmddmr.
+        .rmddmr.
+        .rmmmmr.
+        ..rrrr..
+        ........
+        """)
+    kit.picture("""
+        ..oooo..
+        .oorroo.
+        oorrrroo
+        orrmmrro
+        orrmmrro
+        oorrrroo
+        .oorroo.
+        ..oooo..
+        """)
+    kit.picture("""
+        ..pppp..
+        .pwpppp.
+        pwpoooop
+        ppoorroo
+        ppoorroo
+        ppooooop
+        .pppppp.
+        ..pppp..
+        """)
+    kit.picture("""
+        ..wwww..
+        .wwwwww.
+        wwwppppw
+        wwppoopw
+        wwppoopw
+        wwpppppw
+        .wwwwww.
+        ..wwww..
+        """)
+]
+
+/// The glint around a fresh cell. It is drawn in every other moment.
+priv const GLINT: kit.Picture = kit.picture("""
+    w..........w
+    ............
+    ............
+    ............
+    ............
+    ............
+    ............
+    ............
+    ............
+    ............
+    ............
+    w..........w
+    """)
+
+/// One piece of the vessel's wall, for the left side. The others are turned or mirrored.
+priv const WALL_SIDE: kit.Picture = kit.picture("""
+    dmmmmrr.
+    dmmmmrr.
+    dmmmmmr.
+    dmrmmmrr
+    dmmmmmrr
+    dmmmmmrr
+    dmmmmmr.
+    dmmmmrr.
+    """)
+
+priv const WALL_TOP: kit.Picture = kit.picture("""
+    dddddddd
+    mmmmmmmm
+    mmmrmmmm
+    mmmmmmmm
+    mmmmmmmm
+    rmmmmmmr
+    rrrrrrrr
+    ...rrr..
+    """)

@@ -23,11 +23,12 @@ priv fn record(seed: u64, steps: u64) -> (Replay, Vec<u8>) {
 /// Puts the right check letters on a text that was changed on purpose.
 priv fn sign(body: str) -> str {
     let text = body.clone()
-    text.push(check_letters(body))
+    let check = check_letters(body)
+    for letter in check { text.push_byte(letter & 127) }
     text
 }
 
-priv fn replay_error(text: str) -> Option<ReplayError> { (try read_replay(text)).err() }
+priv fn replay_error(text: [u8]) -> Option<ReplayError> { (try read_replay(text)).err() }
 
 test "a replay read back presses the same buttons in the same steps" (seed: u64) {
     for i in 0..40 {
@@ -73,8 +74,7 @@ test "changing any one letter of a replay is noticed" {
             if text.byte(i) == letter { continue }
             let bytes = std.bytes.of_str(text)
             bytes[i] = letter
-            let changed = std.text.from_utf8(bytes) ?? ""
-            if replay_error(changed).is_none() { missed += 1 }
+            if replay_error(bytes).is_none() { missed += 1 }
         }
         if replay_error(text[0..i]).is_none() { missed += 1 }
     }
@@ -84,7 +84,7 @@ test "changing any one letter of a replay is noticed" {
 test "a hostile replay with the right check letters is still refused" {
     let good: str = "bloodcade.vein.1.0000002a.203.IoyBC."
     assert replay_error(sign(good)).is_none()
-    let bad: [str; 17] = [
+    let bad: [str; 18] = [
         "bloodcade.vein.1.0000002a.0.."          // no steps
         "bloodcade.vein.1.0000002a.432001.."     // too many steps
         "bloodcade.vein.1.0000002a.99999999999.."
@@ -94,6 +94,7 @@ test "a hostile replay with the right check letters is still refused" {
         "bloodcade.vein.1.2a.203.."
         "bloodcade..1.0000002a.203.."
         "bloodcade.averyveryverylongname.1.0000002a.203.."
+        "bloodcade.Vein.1.0000002a.203.."
         "bloodcade.vein.1.0000002a.203.IoyBC.."  // one part too many
         "bloodcade.vein.1.0000002a.203.Io."      // a number that doesn't end
         "bloodcade.vein.1.0000002a.203.gA."      // a number with an empty end
@@ -121,12 +122,11 @@ test "random texts never do worse than an error" (seed: u64) {
     let read: u64 = 0
     for _ in 0..3000 {
         let bytes: Vec<u8> = []
-        for _ in 0..random.below(120) { bytes.push(random.next().to_u8() & 127) }
-        let noise = std.text.from_utf8(bytes) ?? ""
-        if replay_error(noise).is_none() { read += 1 }
+        for _ in 0..random.below(120) { bytes.push(random.next().to_u8()) }
+        if replay_error(bytes).is_none() { read += 1 }
         // Random button changes with good check letters get past the check, up to the real rules.
         let body: str = "bloodcade.vein.1.0000002a.90000."
-        for _ in 0..random.below(60) { body.push(letter_text(ALPHABET.byte(random.below(64)))) }
+        for _ in 0..random.below(60) { body.push_byte(ALPHABET[random.below(64)] & 127) }
         body.push(".")
         if (try read_replay(sign(body))) is .Ok(replay) {
             assert replay.to_str() == sign(body)

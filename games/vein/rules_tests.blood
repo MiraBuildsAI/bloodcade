@@ -1,0 +1,224 @@
+namespace vein
+
+/// How a test plays.
+@derive(Copy)
+priv enum Player {
+    /// Presses anything at any time, several buttons at once too.
+    Wild
+    /// Swims to the food as long as nothing is in the way, with a mistake now and then.
+    Hungry
+    /// Fills the whole vessel.
+    Careful
+}
+
+priv fn press(player: Player, game: Game, held: u8, mut random: std.rand.Rng) -> u8 {
+    match player {
+        .Careful => robot_buttons(game)
+        .Wild => if random.below(6) == 0 { random.next().to_u8() & 127 } else { held }
+        .Hungry => if held != 0 { 0 } else { hungry_turn(game, mut random) }
+    }
+}
+
+priv fn hungry_turn(game: Game, mut random: std.rand.Rng) -> u8 {
+    if random.below(200) == 0 { return (1u64 << random.below(4)).to_u8() }
+    let head = game.part_at(0)
+    let best = game.heading
+    let best_way: u32 = 1000
+    for direction in [kit.UP, kit.DOWN, kit.LEFT, kit.RIGHT] {
+        let target = next_cell(head, direction)
+        if game.is_deadly(target) || target.is_none() { continue }
+        let way = distance(target.unwrap_or(0), game.food)
+        if way < best_way {
+            best = direction
+            best_way = way
+        }
+    }
+    if best == game.heading { 0 } else { best }
+}
+
+/// Plays one game next to the slow model and gives how long the drop got.
+priv fn play_beside_model(player: Player, seed: u64, max_steps: u64) -> (u64, bool) {
+    let random = std.rand.seeded(seed)
+    let round: kit.Round<Game> = kit.start_round(seed.to_u32())
+    let model = new_model(round.game().food())
+    check_model_cells(model, round.game())
+    // The page lets only one button go down in a step, so the wild player goes through it too.
+    let buttons = kit.Buttons.new()
+    let held: u8 = 0
+    let before: u8 = 0
+    let moves: u32 = 0
+    for _ in 0..max_steps {
+        held = press(player, round.game(), held, mut random)
+        buttons.set(.Keyboard, held)
+        let down = buttons.take_step() & kit.GAME_BUTTONS
+        round.step(down)
+        if round.stage().is_over() { break }
+        advance_model(mut model, down & ~before, round.game().food())
+        before = down
+        check_model(model, round.game(), round.stage())
+        if model.moves != moves {
+            moves = model.moves
+            check_model_cells(model, round.game())
+        }
+    }
+    let has_won = round.stage().outcome() is .Won
+    assert has_won == (model.end is .Won && round.stage().is_over())
+    (round.game().length(), has_won)
+}
+
+test "wild players: every step is what the slow rules say" (seed: u64) {
+    for i in 0..1500 { let _ = play_beside_model(.Wild, seed * 100_000 + i, 4000) }
+}
+
+test "hungry players: every step is what the slow rules say" (seed: u64) {
+    let longest: u64 = 0
+    for i in 0..200 {
+        let (length, _) = play_beside_model(.Hungry, seed * 100_000 + i, 20_000)
+        longest = std.num.max(longest, length)
+    }
+    assert longest > 40
+}
+
+test "a careful robot fills the whole vessel and wins" {
+    for seed in 1..=2 {
+        let (length, has_won) = play_beside_model(.Careful, seed, 432_000)
+        assert length == CELL_COUNT && has_won
+    }
+}
+
+/// Plays without buttons until the drop has made this many moves.
+priv fn wait_moves(mut game: Game, mut stage: kit.Stage, moves: u32) {
+    let end = game.moves + moves
+    for _ in 0..5000 {
+        if game.moves == end { break }
+        game.advance(kit.Input { held: 0, pressed: 0 }, mut stage)
+    }
+    assert game.moves == end
+}
+
+priv fn tap(mut game: Game, mut stage: kit.Stage, button: u8) {
+    game.advance(kit.Input { held: button, pressed: button }, mut stage)
+}
+
+/// A game in which the food is out of the way, in a corner.
+priv fn quiet_game() -> (Game, kit.Stage) {
+    let game = new_game(1)
+    game.food = cell_at(15, 0)
+    game.freshness = 100
+    (game, kit.Stage.new(1))
+}
+
+test "two quick turns both count, one cell after the other" {
+    let (game, stage) = quiet_game()
+    wait_moves(mut game, mut stage, 1)
+    assert game.part_at(0) == cell_at(7, 10)
+    tap(mut game, mut stage, kit.UP)
+    tap(mut game, mut stage, kit.LEFT)
+    assert game.moves == 1
+    wait_moves(mut game, mut stage, 1)
+    assert game.part_at(0) == cell_at(7, 9)
+    wait_moves(mut game, mut stage, 2)
+    assert game.part_at(0) == cell_at(5, 9)
+    assert game.is_swimming()
+}
+
+test "the drop can't turn back into itself, however fast the buttons come" {
+    let (game, stage) = quiet_game()
+    tap(mut game, mut stage, kit.LEFT)
+    wait_moves(mut game, mut stage, 1)
+    assert game.heading() == kit.RIGHT
+    // Up, then down at once: down would go back into the neck.
+    tap(mut game, mut stage, kit.UP)
+    tap(mut game, mut stage, kit.DOWN)
+    wait_moves(mut game, mut stage, 2)
+    assert game.heading() == kit.UP
+    assert game.part_at(0).to_u64() == cell_at(8, 8).to_u64()
+    assert game.is_swimming()
+}
+
+test "a press starts the game at once" {
+    let (game, stage) = quiet_game()
+    tap(mut game, mut stage, kit.DOWN)
+    assert game.moves == 1 && game.part_at(0) == cell_at(6, 11)
+    let (other, other_stage) = quiet_game()
+    for _ in 0..READY_STEPS - 1 { other.advance(kit.Input { held: 0, pressed: 0 }, mut other_stage) }
+    assert other.moves == 0
+    other.advance(kit.Input { held: 0, pressed: 0 }, mut other_stage)
+    assert other.moves == 1
+}
+
+test "a turn in the last moment before the wall still saves the drop" {
+    for late in 0..=LAST_CHANCE_STEPS + 1 {
+        let (game, stage) = quiet_game()
+        // The wall is after column 15, and the drop starts in column 6.
+        wait_moves(mut game, mut stage, 9)
+        assert game.part_at(0) == cell_at(15, 10)
+        for _ in 0..200 {
+            if game.late > 0 || !game.is_swimming() { break }
+            game.advance(kit.Input { held: 0, pressed: 0 }, mut stage)
+        }
+        // This was the first step at the wall. Now wait some more, and turn.
+        assert game.late == 1
+        for _ in 0..late { game.advance(kit.Input { held: 0, pressed: 0 }, mut stage) }
+        tap(mut game, mut stage, kit.UP)
+        assert game.is_swimming() == (late < LAST_CHANCE_STEPS)
+        if late < LAST_CHANCE_STEPS { assert game.part_at(0) == cell_at(15, 9) }
+    }
+}
+
+test "a cell is worth 5 points on the straight way and fades to 1" {
+    let points: Vec<u32> = []
+    for extra in 0u32..30 {
+        let game = new_game(1)
+        let stage = kit.Stage.new(1)
+        game.food = cell_at(7, 10)
+        // As if the drop had made `extra` moves too many before this last one.
+        game.freshness = 1 + FRESH_MOVES - std.num.min(extra, FRESH_MOVES)
+        wait_moves(mut game, mut stage, 1)
+        assert game.eaten == 1 && game.length() == 5
+        points.push(stage.score)
+    }
+    let expected: [u32; 5] = [5, 4, 3, 2, 1]
+    for extra in 0..30 { assert points[extra] == expected[std.num.min(extra / 6, 4)] }
+}
+
+test "the drop gets faster by a little at a time, up to the top speed" {
+    let game = new_game(1)
+    let before = game.speed()
+    assert before == START_SPEED
+    for eaten in 1..=316 {
+        game.eaten = eaten.to_u32()
+        assert game.speed() >= before && game.speed() - before <= 1
+        before = game.speed()
+    }
+    assert before == TOP_SPEED
+}
+
+test "food comes in every free cell about equally often, and only there" {
+    let game = new_game(3)
+    let counts: [u32; 320] = [0; 320]
+    for _ in 0..63_200 {
+        place_food(mut game)
+        counts[game.food.to_u64()] += 1
+    }
+    for cell in 0..CELL_COUNT {
+        if game.taken[cell] { assert counts[cell] == 0 }
+        else { assert counts[cell] > 120 && counts[cell] < 290 }
+    }
+}
+
+test "the robot's way goes through every cell once and closes" {
+    let seen: [bool; 320] = [false; 320]
+    for cell in 0..CELL_COUNT {
+        let place = way_place(cell.to_u16())
+        assert !seen[place]
+        seen[place] = true
+        let has_next = false
+        for direction in [kit.UP, kit.DOWN, kit.LEFT, kit.RIGHT] {
+            if next_cell(cell.to_u16(), direction) is .Some(next) {
+                if way_length(cell.to_u16(), next) == 1 { has_next = true }
+            }
+        }
+        assert has_next
+    }
+}

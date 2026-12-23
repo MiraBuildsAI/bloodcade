@@ -43,6 +43,9 @@ pub trait Game {
     fn draw_cover(tick: u32, mut screen: Screen);
     /// Adds everything that decides what happens next, to compare two games.
     fn add_to_hash(game: Self, mut hash: Hash);
+    /// The buttons a robot would hold in the next step. It plays for tests and measurements, so it
+    /// should get far. It only looks at the game.
+    fn robot(game: Self, mut random: std.rand.Rng) -> u8;
 }
 
 /// One game from its start to its end, written down as it goes.
@@ -104,16 +107,29 @@ pub fn Round.hash<G: Game>(round: Round<G>) -> u64 {
 
 /// The round so far as a replay, or `.None` when it was too long.
 pub fn Round.to_replay<G: Game>(round: Round<G>) -> Option<Replay> {
-    let about = game_about<G>()
+    let about = about_game<G>()
     round.recorder.to_replay(about.id, about.version, round.seed)
 }
 
-priv fn game_about<G: Game>() -> About { G.about() }
+/// Lets the game's own robot play one step.
+pub fn Round.step_robot<G: Game>(mut round: Round<G>, mut random: std.rand.Rng) {
+    round.step(round.game.robot(mut random))
+}
+
+// These call the parts of a game that need no round, by the game's type.
+
+pub fn about_game<G: Game>() -> About { G.about() }
+
+pub fn game_sounds<G: Game>() -> Vec<Tune> { G.sounds() }
+
+pub fn game_music<G: Game>() -> Tune { G.music() }
+
+pub fn draw_game_cover<G: Game>(tick: u32, mut screen: Screen) { G.draw_cover(tick, mut screen) }
 
 /// Plays a whole replay without a screen and gives its score. It fails when the replay is for
 /// another version, or doesn't end where it says.
 pub fn check_replay<G: Game>(replay: Replay) -> u32 fails { ReplayError } {
-    if game_about<G>().version != replay.version { fail .OtherVersion }
+    if about_game<G>().version != replay.version { fail .OtherVersion }
     let round: Round<G> = start_round(replay.seed)
     let reader = ReplayReader.new()
     for step in 1..=replay.steps {

@@ -1,0 +1,42 @@
+/// A robot that fills the whole vessel. It plays for tests and measurements.
+///
+/// It knows a way that goes through all cells and ends where it starts. As long as the drop lies
+/// along that way in order, it can always go on. While the drop is short, the robot jumps ahead to
+/// the food, but never past its own end.
+namespace vein
+
+/// The place of a cell on the way: right along row 0, then back and forth through columns 1 to 15,
+/// and up again in column 0.
+priv fn way_place(cell: u16) -> u64 {
+    let x = cell.to_u64() % COLUMNS
+    let y = cell.to_u64() / COLUMNS
+    if y == 0 { x }
+    else if x == 0 { CELL_COUNT - y }
+    else if y % 2 == 0 { COLUMNS + (y - 1) * 15 + x - 1 }
+    else { COLUMNS + (y - 1) * 15 + 15 - x }
+}
+
+/// How many cells further along the way `to` is than `from`.
+priv fn way_length(from: u16, to: u16) -> u64 { (way_place(to) + CELL_COUNT - way_place(from)) % CELL_COUNT }
+
+/// The buttons to hold in the next step: at most one short press for each cell.
+priv fn robot_buttons(game: Game) -> u8 {
+    if game.turn_count > 0 || !game.is_swimming() { return 0 }
+    let head = game.part_at(0)
+    let to_food = way_length(head, game.food)
+    // Growing keeps the end where it is, so stay a few cells behind it.
+    let to_end = way_length(head, game.part_at(game.length - 1))
+    let room = if game.length * 2 < CELL_COUNT && to_end > 8 { to_end - 8 } else { 1 }
+    let best = game.heading
+    let best_jump: u64 = 0
+    for direction in [kit.UP, kit.DOWN, kit.LEFT, kit.RIGHT] {
+        if next_cell(head, direction) is .Some(cell) {
+            let jump = way_length(head, cell)
+            if jump <= std.num.max(room, 1) && jump <= to_food && jump > best_jump {
+                best = direction
+                best_jump = jump
+            }
+        }
+    }
+    if best == game.heading { 0 } else { best }
+}

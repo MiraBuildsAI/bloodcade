@@ -1,0 +1,144 @@
+/// How Vein looks. Nothing here changes the game.
+namespace vein
+
+/// The top left corner of the vessel's inside on the screen, and the size of a cell.
+priv const FIELD_X: i32 = 8
+priv const FIELD_Y: i32 = 24
+priv const CELL_SIZE: i32 = 8
+priv const FIELD_WIDTH: i32 = 128
+priv const FIELD_HEIGHT: i32 = 160
+/// The height of the line with the scores.
+priv const BAR_HEIGHT: i32 = 16
+
+priv fn draw_game(game: Game, stage: kit.Stage, view: kit.View, mut screen: kit.Screen) {
+    draw_flow(if view.is_calm { 0 } else { game.age }, mut screen)
+    draw_wall(mut screen)
+    game.draw_food(view.is_calm, mut screen)
+    game.draw_body(mut screen)
+    draw_bar(stage.score, view.best, mut screen)
+    if game.ready > 0 && game.age > 0 { screen.text_centered("READY", FIELD_Y + 48, kit.PEACH) }
+    if game.has_won { screen.text_centered("FULL VESSEL!", FIELD_Y + 72, kit.BONE) }
+}
+
+/// Faint specks that drift with the blood.
+priv fn draw_flow(age: u32, mut screen: kit.Screen) {
+    for i in 0..30 {
+        let n: i32 = i.to_i32()
+        let speed = n % 3 + 1
+        let y = (n * 53 + (age % 163_840).to_i32() * speed / 8) % (FIELD_HEIGHT + 8) - 4
+        let size = 2 + n % 2
+        screen.rect(kit.DUSK, FIELD_X + (n * 37 + 11) % FIELD_WIDTH, FIELD_Y + y, size, size)
+    }
+}
+
+priv fn draw_wall(mut screen: kit.Screen) {
+    screen.rect(kit.INK, 0, 0, kit.WIDTH, BAR_HEIGHT)
+    for i in 0..20 {
+        let y = FIELD_Y + i.to_i32() * CELL_SIZE
+        screen.picture(WALL_SIDE, 0, y)
+        screen.picture_flipped(WALL_SIDE, kit.WIDTH - CELL_SIZE, y, .Sideways)
+    }
+    for i in 0..18 {
+        let x = i.to_i32() * CELL_SIZE
+        screen.picture(WALL_TOP, x, BAR_HEIGHT)
+        screen.picture_flipped(WALL_TOP, x, kit.HEIGHT - CELL_SIZE, .UpsideDown)
+    }
+}
+
+priv fn Game.draw_food(game: Game, is_calm: bool, mut screen: kit.Screen) {
+    if game.has_won { return }
+    let (x, y) = cell_center(game.food)
+    let points = game.food_points()
+    screen.picture(FOODS[(points - 1).to_u64()], x - 4, y - 4)
+    if points == FRESH_POINTS && (is_calm || game.age / 16 % 2 == 0) { screen.picture(GLINT, x - 6, y - 6) }
+}
+
+/// Where part `i` of the drop is on the screen. While the drop moves, each part slides from the cell
+/// behind it into its own.
+priv fn Game.part_place(game: Game, i: u64) -> (i32, i32) {
+    let behind = if i + 1 < game.length { game.part_at(i + 1) } else { game.left_behind }
+    let (from_x, from_y) = cell_center(behind)
+    let (to_x, to_y) = cell_center(game.part_at(i))
+    let done = std.num.min(game.progress, FULL_MOVE).to_i32()
+    let full = FULL_MOVE.to_i32()
+    (from_x + (to_x - from_x) * done / full, from_y + (to_y - from_y) * done / full)
+}
+
+priv fn Game.draw_body(game: Game, mut screen: kit.Screen) {
+    let gone = parts_gone(game)
+    let shown = game.length - gone
+    // First the dark vein through all cells, so that the corners are never open.
+    for n in 1..shown {
+        let (x, y) = cell_center(game.part_at(n))
+        if n + 1 < shown || gone > 0 { screen.rect(kit.MAROON, x - 3, y - 3, 6, 6) }
+    }
+    for n in 1..shown {
+        let i = shown - n
+        let (x, y) = game.part_place(i)
+        let is_last = i == shown - 1
+        let size: i32 = if game.is_swallowing(i) { 5 } else if is_last { 3 } else { 4 }
+        let is_even = i % 2 == 0
+        screen.rect(if is_even { kit.RED } else { kit.MAROON }, x - size, y - size, size * 2, size * 2)
+        screen.rect(if is_even { kit.CORAL } else { kit.RED }, x - size + 1, y - size + 1, size * 2 - 2, 3)
+    }
+    if shown > 0 {
+        let (x, y) = game.part_place(0)
+        let is_dazed = game.ending > 0 && !game.has_won
+        let art: view kit.Picture = if is_dazed { HEAD_DAZED } else if game.heading == kit.UP { HEAD_UP } else if game.heading == kit.DOWN { HEAD_DOWN } else { HEAD }
+        screen.picture_flipped(art, x - 5, y - 6, if game.heading == kit.LEFT { .Sideways } else { .None })
+    }
+}
+
+/// Whether a swallowed cell is passing part `i` right now.
+priv fn Game.is_swallowing(game: Game, i: u64) -> bool {
+    for meal in game.meals {
+        if meal != std.u32.MAX && (game.moves - meal).to_u64() == i { return true }
+    }
+    false
+}
+
+/// The line on top: this score on the left, the best one on the right once there is one.
+priv fn draw_bar(score: u32, best: u32, mut screen: kit.Screen) {
+    screen.picture(FOODS[3], 4, 4)
+    screen.text("$score", 15, 4, kit.BONE)
+    if best == 0 && score == 0 { return }
+    let text = "BEST ${std.num.max(best, score)}"
+    screen.text(text, kit.WIDTH - 4 - kit.text_width(text), 4, kit.CORAL)
+}
+
+/// The menu's picture: the drop going round a cell for ever.
+priv fn draw_cover(tick: u32, mut screen: kit.Screen) {
+    // A way of 36 cells round the middle of the picture.
+    let around: u64 = 36
+    let game = new_game(1)
+    let time = tick.to_u64() * 28
+    let first = time / FULL_MOVE.to_u64()
+    game.length = 13
+    game.ready = 0
+    game.age = tick
+    game.progress = (time % FULL_MOVE.to_u64()).to_u32()
+    for i in 0..game.length { game.body[i] = cover_cell((first + i) % around) }
+    game.head = game.length - 1
+    game.left_behind = cover_cell((first + around - 1) % around)
+    game.heading = cover_heading((first + game.length - 1) % around)
+    game.food = cell_at(8, 5)
+    game.freshness = 99
+    screen.clear(kit.INK)
+    draw_flow(tick, mut screen)
+    screen.shift(0, -20)
+    game.draw_food(false, mut screen)
+    game.draw_body(mut screen)
+    screen.shift(0, 0)
+}
+
+/// Cell `i` of the way in the menu's picture, clockwise from its top left corner.
+priv fn cover_cell(i: u64) -> u16 {
+    if i < 11 { cell_at(2 + i, 2) }
+    else if i < 18 { cell_at(13, 2 + i - 11) }
+    else if i < 29 { cell_at(13 - (i - 18), 9) }
+    else { cell_at(2, 9 - (i - 29)) }
+}
+
+priv fn cover_heading(i: u64) -> u8 {
+    if i == 0 { kit.UP } else if i < 12 { kit.RIGHT } else if i < 19 { kit.DOWN } else if i < 30 { kit.LEFT } else { kit.UP }
+}

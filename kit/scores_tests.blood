@@ -12,12 +12,12 @@ test "the best five stay, best first, and an equal score comes later" {
     assert scores.add(10).is_none()
     assert scores.add(40) == .Some(2)
     assert scores.to_str() == "scores1 50 40 30 30 20"
-    assert Scores.from_str(scores.to_str()).to_str() == scores.to_str()
+    assert Scores.from_bytes(scores.to_str()).to_str() == scores.to_str()
 }
 
 test "a saved text that doesn't fit gives an empty list" {
     let broken: [str; 8] = ["", "scores2 5", "scores1 x", "scores1  5", "scores1 05", "scores1 -4", "scores1 1 2 3 4 5 6", "scores1 99999999999"]
-    for text in broken { assert Scores.from_str(text).top() == 0 }
-    assert Scores.from_str("scores1").top() == 0
-    assert Scores.from_str("scores1 3 9").to_str() == "scores1 9 3"
+    for text in broken { assert Scores.from_bytes(text).top() == 0 }
+    assert Scores.from_bytes("scores1").top() == 0
+    assert Scores.from_bytes("scores1 3 9").to_str() == "scores1 9 3"
 }

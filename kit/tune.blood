@@ -67,7 +67,7 @@ priv fn read_notes(text: str) -> (Vec<Note>, u32) fails { TuneError } {
     let notes: Vec<Note> = []
     let length: u32 = 0
     let is_holding = false
-    for word in text.split(" ") {
+    for word in text.replace("\n", " ").split(" ") {
         let mark = word.trim()
         if mark.is_empty() || mark == "|" { continue }
         let place = length.to_u64() + 1

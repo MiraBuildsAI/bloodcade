@@ -1,0 +1,26 @@
+/// Vein: Snake inside a blood vessel. This is the whole of it as the kit sees it; the rules are in
+/// `rules.blood`.
+namespace vein
+
+impl kit.Game for Game {
+    fn about() -> kit.About {
+        kit.About {
+            id: "vein"
+            title: "Vein"
+            summary: "Eat cells and grow. Don't bite yourself."
+            help: "Steer the drop with the arrow keys, by swiping, or with a gamepad. Eat cells to grow, and quickly: a fresh cell gives 5 points, an old one only 1. Don't hit the wall or yourself."
+            version: 1
+            buttons: kit.DIRECTIONS
+        }
+    }
+    fn sounds() -> Vec<kit.Tune> { game_sounds() }
+    fn music() -> kit.Tune { MUSIC.clone() }
+    fn start(seed: u32) -> Game { new_game(seed) }
+    fn step(mut game: Game, input: kit.Input, mut stage: kit.Stage) { game.advance(input, mut stage) }
+    fn draw(game: Game, stage: kit.Stage, view: kit.View, mut screen: kit.Screen) {
+        draw_game(game, stage, view, mut screen)
+    }
+    fn draw_cover(tick: u32, mut screen: kit.Screen) { draw_cover(tick, mut screen) }
+    fn add_to_hash(game: Game, mut hash: kit.Hash) { add_state(game, mut hash) }
+    fn robot(game: Game, mut random: std.rand.Rng) -> u8 { robot_buttons(game) }
+}

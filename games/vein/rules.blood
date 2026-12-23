@@ -1,0 +1,323 @@
+/// The rules of Vein.
+///
+/// A drop of blood swims through a vessel of 16 by 20 cells, always forward, one cell at a time. The
+/// player turns it. Each cell it eats makes it one longer and a little faster. It bursts when it
+/// swims into the wall or into itself, and it wins when it fills the whole vessel.
+///
+/// Our own twist: a cell is fresh when it appears, full of oxygen and worth 5 points, and it fades
+/// to 1 point when the player takes a long way round. The straight way and 5 more moves are free.
+namespace vein
+
+pub const COLUMNS: u64 = 16
+pub const ROWS: u64 = 20
+/// How many cells the vessel has, and so the longest the drop can get.
+pub const CELL_COUNT: u64 = 320
+pub const START_LENGTH: u64 = 4
+
+/// The drop moves one cell each time its speed has added up to this.
+pub const FULL_MOVE: u32 = 256
+/// About 6 cells a second.
+pub const START_SPEED: u32 = 26
+/// About 12 cells a second.
+pub const TOP_SPEED: u32 = 52
+/// How many cells to eat for one more bit of speed.
+pub const CELLS_PER_SPEED: u32 = 4
+
+/// The drop waits this many steps before it sets off, unless a direction is pressed first.
+pub const READY_STEPS: u32 = 60
+/// Right before hitting something it waits this many steps, so a turn that comes a moment late
+/// still saves it.
+pub const LAST_CHANCE_STEPS: u32 = 5
+/// How many turns can wait for the next cells.
+pub const MAX_TURNS: u64 = 3
+
+/// The points for a cell that is still fresh.
+pub const FRESH_POINTS: u32 = 5
+/// A cell loses a point each time the drop has made this many moves too many.
+pub const FADE_MOVES: u32 = 6
+/// After this many moves more than the straight way takes, a cell is worth only 1.
+priv const FRESH_MOVES: u32 = FADE_MOVES * (FRESH_POINTS - 1)
+
+/// How long the end is shown before the game is over.
+priv const ENDING_STEPS: u32 = 54
+/// How many swallowed cells can be seen moving through the drop at once.
+priv const MAX_MEALS: u64 = 8
+
+/// The places of the sounds in `Game.sounds`.
+priv const SOUND_FADED: u32 = 0
+priv const SOUND_EAT: u32 = 1
+priv const SOUND_FRESH: u32 = 2
+priv const SOUND_BURST: u32 = 3
+priv const SOUND_WIN: u32 = 4
+
+pub struct Game {
+    /// The cells the drop is in, as a ring: `head` is the place of the first one, and the others are
+    /// at the places before it.
+    priv body: [u16; 320]
+    priv head: u64
+    priv length: u64
+    /// Whether the drop is in each cell, to look it up at once.
+    priv taken: [bool; 320]
+    /// The cell the end of the drop left last, to draw it sliding.
+    priv left_behind: u16
+    priv heading: u8
+    /// The turns still to take, first one first.
+    priv turns: [u8; 3]
+    priv turn_count: u64
+    /// How far into the next cell the drop is, up to `FULL_MOVE`.
+    priv progress: u32
+    priv ready: u32
+    priv late: u32
+    /// The cell to eat next.
+    priv food: u16
+    /// How many moves the food still has before it is worth only 1 point.
+    priv freshness: u32
+    priv eaten: u32
+    priv moves: u32
+    /// The moves in which the last few cells were eaten.
+    priv meals: [u32; 8]
+    /// Steps since the drop burst or won, or 0 while it swims.
+    priv ending: u32
+    priv has_won: bool
+    /// Steps since the start, for things that move by themselves.
+    priv age: u32
+    priv random: std.rand.Rng
+}
+
+priv fn cell_at(x: u64, y: u64) -> u16 { (y * COLUMNS + x).to_u16() }
+
+/// A new drop in the middle of the vessel, heading right.
+pub fn new_game(seed: u32) -> Game {
+    let game = Game {
+        body: [0; 320]
+        head: START_LENGTH - 1
+        length: START_LENGTH
+        taken: [false; 320]
+        left_behind: 0
+        heading: kit.RIGHT
+        turns: [0; 3]
+        turn_count: 0
+        progress: FULL_MOVE
+        ready: READY_STEPS
+        late: 0
+        food: 0
+        freshness: 0
+        eaten: 0
+        moves: 0
+        meals: [std.u32.MAX; 8]
+        ending: 0
+        has_won: false
+        age: 0
+        random: std.rand.seeded(seed.to_u64())
+    }
+    for i in 0..START_LENGTH {
+        let cell = cell_at(3 + i, ROWS / 2)
+        game.body[i] = cell
+        game.taken[cell.to_u64()] = true
+    }
+    game.left_behind = cell_at(2, ROWS / 2)
+    place_food(mut game)
+    game
+}
+
+/// The cell of part `i` of the drop, counting from its head.
+pub fn Game.part_at(game: Game, i: u64) -> u16 {
+    game.body[(game.head + CELL_COUNT - i) % CELL_COUNT]
+}
+
+pub fn Game.length(game: Game) -> u64 { game.length }
+
+pub fn Game.food(game: Game) -> u16 { game.food }
+
+pub fn Game.heading(game: Game) -> u8 { game.heading }
+
+/// How many steps the drop needs for each cell, times `FULL_MOVE`.
+pub fn Game.speed(game: Game) -> u32 {
+    std.num.min(START_SPEED + game.eaten / CELLS_PER_SPEED, TOP_SPEED)
+}
+
+/// Whether the drop still swims.
+pub fn Game.is_swimming(game: Game) -> bool { game.ending == 0 }
+
+/// What the cell is worth now, from `FRESH_POINTS` down to 1.
+pub fn Game.food_points(game: Game) -> u32 {
+    let left = std.num.min(game.freshness, FRESH_MOVES)
+    1 + (left + FADE_MOVES - 1) / FADE_MOVES
+}
+
+/// The cell next to `cell` in a direction, or `.None` when there is only wall.
+pub fn next_cell(cell: u16, direction: u8) -> Option<u16> {
+    let x = cell.to_u64() % COLUMNS
+    let y = cell.to_u64() / COLUMNS
+    match direction {
+        kit.UP if y > 0 => .Some(cell_at(x, y - 1))
+        kit.DOWN if y + 1 < ROWS => .Some(cell_at(x, y + 1))
+        kit.LEFT if x > 0 => .Some(cell_at(x - 1, y))
+        kit.RIGHT if x + 1 < COLUMNS => .Some(cell_at(x + 1, y))
+        _ => .None
+    }
+}
+
+priv fn opposite(direction: u8) -> u8 {
+    match direction {
+        kit.UP => kit.DOWN
+        kit.DOWN => kit.UP
+        kit.LEFT => kit.RIGHT
+        _ => kit.LEFT
+    }
+}
+
+/// Whether the drop bursts when it swims into this cell next. The cell its end is about to leave is
+/// free.
+pub fn Game.is_deadly(game: Game, target: Option<u16>) -> bool {
+    let .Some(cell) = target else { return true }
+    game.taken[cell.to_u64()] && cell != game.part_at(game.length - 1)
+}
+
+/// Puts the food in a free cell. Each is equally likely.
+priv fn place_food(mut game: Game) {
+    let skip = game.random.below(CELL_COUNT - game.length)
+    for cell in 0..CELL_COUNT {
+        if game.taken[cell] { continue }
+        if skip == 0 {
+            game.food = cell.to_u16()
+            break
+        }
+        skip -= 1
+    }
+    game.freshness = distance(game.part_at(0), game.food) + FRESH_MOVES
+}
+
+/// How many moves the straight way between two cells takes.
+priv fn distance(from: u16, to: u16) -> u32 {
+    let from_x = from.to_i32() % 16
+    let to_x = to.to_i32() % 16
+    ((from_x - to_x).abs() + (from.to_i32() / 16 - to.to_i32() / 16).abs()).to_u32()
+}
+
+/// Remembers a turn for the next cells. A turn that goes on straight or straight back is no turn.
+/// It is compared with the last turn still waiting, so up and left pressed right after each other
+/// both count, and the drop can never turn into its own neck.
+priv fn Game.add_turn(mut game: Game, direction: u8) {
+    let last = if game.turn_count > 0 { game.turns[game.turn_count - 1] } else { game.heading }
+    if direction == last || direction == opposite(last) || game.turn_count == MAX_TURNS { return }
+    game.turns[game.turn_count] = direction
+    game.turn_count += 1
+}
+
+/// Moves on by one step.
+pub fn Game.advance(mut game: Game, input: kit.Input, mut stage: kit.Stage) {
+    game.age += 1
+    if game.ending > 0 {
+        game.advance_ending(mut stage)
+        return
+    }
+    let direction = input.pressed & kit.DIRECTIONS
+    if direction != 0 { game.add_turn(direction) }
+    if game.ready > 0 {
+        game.ready = if direction != 0 { 0 } else { game.ready - 1 }
+        if game.ready > 0 { return }
+    } else {
+        game.progress += game.speed()
+    }
+    if game.progress < FULL_MOVE { return }
+
+    let turn = if game.turn_count > 0 { game.turns[0] } else { game.heading }
+    let target = next_cell(game.part_at(0), turn)
+    if game.is_deadly(target) {
+        game.progress = FULL_MOVE
+        game.late += 1
+        if game.late > LAST_CHANCE_STEPS { game.burst(mut stage) }
+        return
+    }
+    game.late = 0
+    game.progress -= FULL_MOVE
+    game.heading = turn
+    if game.turn_count > 0 {
+        for i in 1..MAX_TURNS { game.turns[i - 1] = game.turns[i] }
+        game.turn_count -= 1
+    }
+    if target is .Some(cell) { game.move_to(cell, mut stage) }
+}
+
+priv fn Game.move_to(mut game: Game, cell: u16, mut stage: kit.Stage) {
+    game.moves += 1
+    game.freshness -= std.num.min(game.freshness, 1)
+    let is_meal = cell == game.food
+    let end = game.part_at(game.length - 1)
+    if is_meal { game.length += 1 } else { game.taken[end.to_u64()] = false }
+    game.left_behind = end
+    game.head = (game.head + 1) % CELL_COUNT
+    game.body[game.head] = cell
+    game.taken[cell.to_u64()] = true
+    if is_meal { game.eat(mut stage) }
+}
+
+priv fn Game.eat(mut game: Game, mut stage: kit.Stage) {
+    let points = game.food_points()
+    let (x, y) = cell_center(game.food)
+    game.meals[game.eaten.to_u64() % MAX_MEALS] = game.moves
+    game.eaten += 1
+    stage.score += points
+    stage.show_points(points, x, y - 12)
+    let is_fresh = points == FRESH_POINTS
+    stage.burst(x, y, if is_fresh { kit.BONE } else { kit.CORAL }, 4 + points * 2)
+    stage.play(if is_fresh { SOUND_FRESH } else if points == 1 { SOUND_FADED } else { SOUND_EAT })
+    if game.length < CELL_COUNT {
+        place_food(mut game)
+        return
+    }
+    game.ending = 1
+    game.has_won = true
+    stage.play(SOUND_WIN)
+}
+
+priv fn Game.burst(mut game: Game, mut stage: kit.Stage) {
+    let (x, y) = cell_center(game.part_at(0))
+    game.ending = 1
+    stage.shake(18)
+    stage.burst(x, y, kit.CORAL, 24)
+    stage.play(SOUND_BURST)
+}
+
+/// The drop goes up in sparks from its end to its head, or in gold when it won.
+priv fn Game.advance_ending(mut game: Game, mut stage: kit.Stage) {
+    game.ending += 1
+    if game.ending >= ENDING_STEPS {
+        stage.finish(game.has_won)
+        return
+    }
+    let gone = parts_gone(game)
+    if game.has_won {
+        let (x, y) = cell_center(game.random.below(CELL_COUNT).to_u16())
+        stage.burst(x, y, kit.GOLD, 6)
+    } else if game.ending % 3 == 0 && gone < game.length {
+        let (x, y) = cell_center(game.part_at(game.length - 1 - gone))
+        stage.burst(x, y, kit.RED, 6)
+    }
+}
+
+/// How many parts of a burst drop are gone already, from its end.
+priv fn parts_gone(game: Game) -> u64 {
+    if game.ending == 0 || game.has_won { return 0 }
+    std.num.min(game.ending.to_u64() * game.length / (ENDING_STEPS.to_u64() - 14), game.length)
+}
+
+/// Adds everything that decides what happens next.
+priv fn add_state(game: Game, mut hash: kit.Hash) {
+    for i in 0..game.length { hash.add(game.part_at(i).to_u64()) }
+    hash.add(game.left_behind.to_u64() << 32 | game.food.to_u64())
+    hash.add(game.heading.to_u64() << 32 | game.turn_count)
+    for i in 0..game.turn_count { hash.add(game.turns[i].to_u64()) }
+    hash.add(game.progress.to_u64() << 32 | game.ready.to_u64())
+    hash.add(game.late.to_u64() << 32 | game.freshness.to_u64())
+    hash.add(game.eaten.to_u64() << 32 | game.moves.to_u64())
+    hash.add(game.ending.to_u64() << 32 | game.age.to_u64())
+    let random = game.random.clone()
+    hash.add(random.next())
+}
+
+/// The middle of a cell on the screen.
+priv fn cell_center(cell: u16) -> (i32, i32) {
+    (FIELD_X + (cell % 16).to_i32() * CELL_SIZE + 4, FIELD_Y + (cell / 16).to_i32() * CELL_SIZE + 4)
+}

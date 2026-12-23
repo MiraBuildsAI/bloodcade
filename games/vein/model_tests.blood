@@ -1,0 +1,147 @@
+/// The rules of Vein once more, written to be obvious instead of fast, to compare the real game with
+/// after every step. It shares nothing with `rules.blood` but the numbers of the buttons.
+namespace vein
+
+@derive(Copy, Eq, Show)
+priv struct Place { x: i32, y: i32 }
+
+@derive(Copy)
+priv enum End { None, Burst, Won }
+
+priv struct Model {
+    /// The cells of the drop, its head first.
+    parts: Vec<Place>
+    heading: u8
+    waiting: Vec<u8>
+    food: Place
+    /// How many moves the drop has made since this food came.
+    food_moves: i32
+    /// How many moves the straight way to this food took.
+    food_distance: i32
+    score: u32
+    eaten: u32
+    moves: u32
+    ready: u32
+    /// Time towards the next move, in 256ths of a cell.
+    time: u32
+    blocked: u32
+    end: End
+}
+
+priv fn place_of(cell: u16) -> Place { Place { x: cell.to_i32() % 16, y: cell.to_i32() / 16 } }
+
+priv fn new_model(food: u16) -> Model {
+    let model = Model {
+        parts: [Place { x: 6, y: 10 }, Place { x: 5, y: 10 }, Place { x: 4, y: 10 }, Place { x: 3, y: 10 }]
+        heading: kit.RIGHT
+        waiting: []
+        food: place_of(food)
+        food_moves: 0
+        food_distance: 0
+        score: 0
+        eaten: 0
+        moves: 0
+        ready: 60
+        time: 256
+        blocked: 0
+        end: .None
+    }
+    model.food_distance = straight_way(model.parts[0], model.food)
+    model
+}
+
+priv fn straight_way(a: Place, b: Place) -> i32 { (a.x - b.x).abs() + (a.y - b.y).abs() }
+
+priv fn is_vertical(direction: u8) -> bool { direction == kit.UP || direction == kit.DOWN }
+
+/// Only a turn to the side counts, seen from the turn before it.
+priv fn Model.turn(mut model: Model, direction: u8) {
+    let before = if model.waiting.is_empty() { model.heading } else { model.waiting[model.waiting.len() - 1] }
+    if is_vertical(direction) != is_vertical(before) && model.waiting.len() < 3 { model.waiting.push(direction) }
+}
+
+/// Moves on by one step. `next_food` is where the real game put its food, which only counts when
+/// the drop has just eaten.
+priv fn advance_model(mut model: Model, pressed: u8, next_food: u16) {
+    if !(model.end is .None) { return }
+    let direction = pressed & 15
+    if direction != 0 { model.turn(direction) }
+    if model.ready > 0 {
+        model.ready -= 1
+        if direction != 0 { model.ready = 0 }
+        if model.ready > 0 { return }
+    } else {
+        let speed = 26 + model.eaten / 4
+        model.time += if speed > 52 { 52 } else { speed }
+    }
+    if model.time < 256 { return }
+
+    let way = if model.waiting.is_empty() { model.heading } else { model.waiting[0] }
+    let to = model.parts[0]
+    if way == kit.UP { to.y -= 1 }
+    if way == kit.DOWN { to.y += 1 }
+    if way == kit.LEFT { to.x -= 1 }
+    if way == kit.RIGHT { to.x += 1 }
+    let is_blocked = to.x < 0 || to.x > 15 || to.y < 0 || to.y > 19
+    // The last part makes room in the same move.
+    for i in 0..model.parts.len() - 1 {
+        if model.parts[i] == to { is_blocked = true }
+    }
+    if is_blocked {
+        model.time = 256
+        model.blocked += 1
+        if model.blocked == 6 { model.end = .Burst }
+        return
+    }
+    model.blocked = 0
+    model.time -= 256
+    model.heading = way
+    if !model.waiting.is_empty() { model.waiting = model.waiting.slice(1, model.waiting.len()) }
+    model.moves += 1
+    model.food_moves += 1
+
+    let moved: Vec<Place> = [to]
+    for part in model.parts { moved.push(part) }
+    if to != model.food {
+        moved = moved.slice(0, model.parts.len())
+        model.parts = moved
+        return
+    }
+    model.parts = moved
+    model.eaten += 1
+    let late = model.food_moves - model.food_distance
+    model.score += if late < 6 { 5 } else if late < 12 { 4 } else if late < 18 { 3 } else if late < 24 { 2 } else { 1 }
+    if model.parts.len() == 320 {
+        model.end = .Won
+        return
+    }
+    model.food = place_of(next_food)
+    model.food_moves = 0
+    model.food_distance = straight_way(model.parts[0], model.food)
+}
+
+/// What can be compared after every step.
+priv fn check_model(model: Model, game: Game, stage: kit.Stage) {
+    assert game.length() == model.parts.len()
+    assert stage.score == model.score
+    assert game.heading() == model.heading
+    assert game.is_swimming() == (model.end is .None)
+    assert game.moves == model.moves
+    assert game.progress == model.time
+    assert game.turn_count == model.waiting.len()
+}
+
+/// The slower part of the check, for steps in which the drop moved.
+priv fn check_model_cells(model: Model, game: Game) {
+    let taken: u64 = 0
+    for is_taken in game.taken { if is_taken { taken += 1 } }
+    assert taken == model.parts.len()
+    for i in 0..model.parts.len() {
+        let part = game.part_at(i)
+        assert place_of(part) == model.parts[i]
+        assert game.taken[part.to_u64()]
+        if i > 0 { assert straight_way(model.parts[i - 1], model.parts[i]) == 1 }
+        assert model.end is .Won || part != game.food()
+    }
+    assert game.food() < 320 && place_of(game.food()) == model.food
+}

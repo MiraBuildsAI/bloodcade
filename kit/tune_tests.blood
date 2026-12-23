@@ -5,7 +5,7 @@ priv const CHORD: Tune = tune(100, [part(.Square, 60, "a4 - . | c5"), part(.Nois
 priv fn notes_error(text: str) -> Option<TuneError> { (try read_notes(text)).err() }
 
 test "notes are read with their place, length and pitch" {
-    let (notes, length) = read_notes("a4 - . | c5 f#3")?
+    let (notes, length) = read_notes("a4 - . |\n c5 f#3")?
     assert length == 5 && notes.len() == 3
     assert notes[0] == Note { at: 0, length: 2, pitch: 69 }
     assert notes[1] == Note { at: 3, length: 1, pitch: 72 }

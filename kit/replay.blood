@@ -20,9 +20,8 @@ priv const MAX_KEYS: u64 = 65_536
 /// The most letters the changes of one step can take: seven buttons, six letters each.
 priv const MAX_KEYS_PER_STEP: u64 = 42
 
-priv const REPLAY_NAME: str = "bloodcade"
-priv const CHECK_LENGTH: u64 = 6
-priv const ALPHABET: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+priv const REPLAY_NAME: [u8; 9] = b"bloodcade"
+priv const ALPHABET: [u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 priv const NO_DIGIT: u8 = 255
 /// The value of each letter in `ALPHABET`.
 priv const DIGITS: [u8; 256] = read_digits()
@@ -68,37 +67,55 @@ pub fn ReplayError.to_str(error: ReplayError) -> str {
 }
 
 /// Reads a replay. Spaces and line breaks don't matter, since sending a text can add them.
-pub fn read_replay(text: str) -> Replay fails { ReplayError } {
+pub fn read_replay(text: [u8]) -> Replay fails { ReplayError } {
     if text.len() > MAX_REPLAY_TEXT { fail .TooLong }
-    let packed = std.bytes.Bytes.with_capacity(text.len())
-    for i in 0..text.len() {
-        let letter = text.byte(i)
-        if letter != ' ' && letter != '\n' && letter != '\r' && letter != '\t' { packed.push_byte(letter) }
+    let clean: Vec<u8> = Vec.with_capacity(text.len())
+    // Where the dots between the seven parts are.
+    let dots: [u64; 6] = [0; 6]
+    let dot_count: u64 = 0
+    for letter in text {
+        if letter == ' ' || letter == '\n' || letter == '\r' || letter == '\t' { continue }
+        if letter == '.' {
+            if dot_count == dots.len() { fail .Damaged }
+            dots[dot_count] = clean.len()
+            dot_count += 1
+        }
+        clean.push(letter)
     }
-    let clean = try { packed.to_str()? } catch { _ => fail .NotAReplay }
-    let parts = clean.split(".")
-    if parts.len() == 0 || parts[0] != REPLAY_NAME { fail .NotAReplay }
-    if parts.len() != 7 { fail .Damaged }
-    let body: view str = clean[0..clean.len() - parts[6].len()]
-    if parts[6] != check_letters(body) { fail .Damaged }
-    if parts[1].is_empty() || parts[1].len() > 16 { fail .Damaged }
-    let version = read_number(parts[2])?
-    let seed = read_seed(parts[3])?
-    let steps = read_number(parts[4])?
+    let whole = clean.view_of()
+    if dot_count == 0 || !whole[0..dots[0]].eq(REPLAY_NAME) { fail .NotAReplay }
+    if dot_count < dots.len() { fail .Damaged }
+    let check = check_letters(whole[0..dots[5] + 1])
+    if !whole[dots[5] + 1..].eq(check) { fail .Damaged }
+    let game = read_id(whole[dots[0] + 1..dots[1]])?
+    let version = read_number(whole[dots[1] + 1..dots[2]])?
+    let seed = read_seed(whole[dots[2] + 1..dots[3]])?
+    let steps = read_number(whole[dots[3] + 1..dots[4]])?
     if steps == 0 || steps > MAX_REPLAY_STEPS { fail .Damaged }
-    let keys: Vec<u8> = std.bytes.of_str(parts[5])
-    let replay = Replay { game: parts[1].clone(), version, seed, steps, keys }
+    let keys = std.slice.to_vec(whole[dots[4] + 1..dots[5]])
+    let replay = Replay { game, version, seed, steps, keys }
     check_keys(replay)?
     replay
 }
 
+/// A game's short name: small letters only.
+priv fn read_id(text: [u8]) -> str fails { ReplayError } {
+    if text.is_empty() || text.len() > 16 { fail .Damaged }
+    let id: str = ""
+    for letter in text {
+        if letter < 'a' || letter > 'z' { fail .Damaged }
+        id.push_byte(letter)
+    }
+    id
+}
+
 /// The text to share.
 pub fn Replay.to_str(replay: Replay) -> str {
-    let text = "$REPLAY_NAME.${replay.game}.${replay.version}.${seed_text(replay.seed)}.${replay.steps}."
-    for letter in replay.keys { text.push(letter_text(letter)) }
-    text.push(".")
+    let text = "bloodcade.${replay.game}.${replay.version}.${seed_text(replay.seed)}.${replay.steps}."
+    for letter in replay.keys { text.push_byte(letter & 127) }
+    text.push_byte('.')
     let check = check_letters(text)
-    text.push(check)
+    for letter in check { text.push_byte(letter & 127) }
     text
 }
 
@@ -156,7 +173,7 @@ priv fn push_change(mut keys: Vec<u8>, gap: u64, button: u64) {
     loop {
         let digit = number & 31
         number >>= 5
-        keys.push(ALPHABET.byte(if number > 0 { digit | 32 } else { digit }))
+        keys.push(ALPHABET[if number > 0 { digit | 32 } else { digit }])
         if number == 0 { break }
     }
 }
@@ -233,24 +250,22 @@ pub fn Recorder.to_replay(recorder: Recorder, game: str, version: u32, seed: u32
 }
 
 /// A plain number without extra zeros in front.
-priv fn read_number(text: str) -> u32 fails { ReplayError } {
-    if text.is_empty() || text.len() > 9 || (text.len() > 1 && text.byte(0) == '0') { fail .Damaged }
+priv fn read_number(text: [u8]) -> u32 fails { ReplayError } {
+    if text.is_empty() || text.len() > 9 || (text.len() > 1 && text[0] == '0') { fail .Damaged }
     let number: u32 = 0
-    for i in 0..text.len() {
-        let digit = text.byte(i)
+    for digit in text {
         if digit < '0' || digit > '9' { fail .Damaged }
         number = number * 10 + (digit - '0').to_u32()
     }
     number
 }
 
-priv const HEX: str = "0123456789abcdef"
+priv const HEX: [u8; 16] = b"0123456789abcdef"
 
-priv fn read_seed(text: str) -> u32 fails { ReplayError } {
+priv fn read_seed(text: [u8]) -> u32 fails { ReplayError } {
     if text.len() != 8 { fail .Damaged }
     let seed: u32 = 0
-    for i in 0..8 {
-        let letter = text.byte(i)
+    for letter in text {
         let digit = if letter >= '0' && letter <= '9' { letter - '0' }
             else if letter >= 'a' && letter <= 'f' { letter - 'a' + 10 }
             else { fail .Damaged }
@@ -261,25 +276,23 @@ priv fn read_seed(text: str) -> u32 fails { ReplayError } {
 
 priv fn seed_text(seed: u32) -> str {
     let text: str = ""
-    for i in 0..8 { text.push(letter_text(HEX.byte((seed >> 28 - i.to_u32() * 4 & 15).to_u64()))) }
+    for i in 0..8 { text.push_byte(HEX[(seed >> 28 - i.to_u32() * 4 & 15).to_u64()] & 127) }
     text
 }
 
-priv fn letter_text(letter: u8) -> str { std.text.from_utf8_slice([letter]) ?? "" }
-
 /// Six letters that change when anything in the text does. They catch accidents, not cheats: a
 /// score is proven by playing the replay.
-priv fn check_letters(text: str) -> str {
+priv fn check_letters(text: [u8]) -> [u8; 6] {
     let hash = Hash.new()
     hash.add_bytes(text)
     let number = hash.value() ^ hash.value() >> 36
-    let letters: str = ""
-    for i in 0..CHECK_LENGTH { letters.push(letter_text(ALPHABET.byte(number >> i * 6 & 63))) }
+    let letters: [u8; 6] = [0; 6]
+    for i in 0..6 { letters[i] = ALPHABET[number >> i * 6 & 63] }
     letters
 }
 
 priv fn read_digits() -> [u8; 256] {
     let digits: [u8; 256] = [NO_DIGIT; 256]
-    for i in 0..ALPHABET.len() { digits[ALPHABET.byte(i).to_u64()] = i.to_u8() }
+    for i in 0..ALPHABET.len() { digits[ALPHABET[i].to_u64()] = i.to_u8() }
     digits
 }
