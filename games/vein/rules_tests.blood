@@ -182,7 +182,7 @@ test "a cell is worth 5 points on the straight way and fades to 1" {
     for extra in 0..30 { assert points[extra] == expected[std.num.min(extra / 6, 4)] }
 }
 
-test "the drop gets faster by a little at a time, up to the top speed" {
+test "the drop starts slowly and gets faster by a little at a time, up to the top speed" {
     let game = new_game(1)
     let before = game.speed()
     assert before == START_SPEED
@@ -192,6 +192,11 @@ test "the drop gets faster by a little at a time, up to the top speed" {
         before = game.speed()
     }
     assert before == TOP_SPEED
+    // The last two easy cells still make it faster, and then it takes four.
+    for (eaten, speed) in [(EASY_CELLS - 2, 33u32), (EASY_CELLS, 34), (EASY_CELLS + 3, 34), (EASY_CELLS + 4, 35)] {
+        game.eaten = eaten
+        assert game.speed() == speed
+    }
 }
 
 test "food comes in every free cell about equally often, and only there" {

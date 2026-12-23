@@ -51,15 +51,15 @@ test "the replay of a game gives its score" {
 
 /// When this fails, old replays no longer work. If that is meant, raise `About.version` and put the
 /// new text and numbers here.
-test "a replay from the first version still gives the same game" {
-    let text = "bloodcade.vein.1.000007ea.1600.BJ6TKwOI7kBLpHJjiBLxYJqCK4fIzuBLxJJriBLxTJqCK5ZJiCKoCI7SLhVJ.SNVS-b"
+test "a replay from version 2 still gives the same game" {
+    let text = "bloodcade.vein.2.000007ee.1180.AIqOKhHJiOKoKIrNLhKJjULpXJzMLpJJqGKwcIytBKhGJjSL.sniNTj"
     let replay = kit.read_replay(text)?
     let round: kit.Round<Game> = kit.start_round(replay.seed)
     let reader = kit.ReplayReader.new()
     for _ in 0..replay.steps { round.step(reader.take_step(replay)) }
     assert round.stage().is_over()
-    assert round.stage().score == 24
-    assert round.hash() == 8_911_284_600_747_433_980
+    assert round.stage().score == 40
+    assert round.hash() == 9_476_401_107_068_656_844
 }
 
 test "the random numbers of the standard library stay what they are" {

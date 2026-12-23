@@ -16,12 +16,15 @@ pub const START_LENGTH: u64 = 4
 
 /// The drop moves one cell each time its speed has added up to this.
 pub const FULL_MOVE: u32 = 256
-/// About 6 cells a second.
-pub const START_SPEED: u32 = 26
+/// About 4 cells a second, slow enough to get used to the game.
+pub const START_SPEED: u32 = 18
 /// About 12 cells a second.
 pub const TOP_SPEED: u32 = 52
-/// How many cells to eat for one more bit of speed.
-pub const CELLS_PER_SPEED: u32 = 4
+/// The drop is slow until it has eaten this many cells, and then makes about 8 cells a second.
+pub const EASY_CELLS: u32 = 32
+/// How many cells to eat for one more bit of speed, while it's easy and after that.
+priv const EASY_CELLS_PER_SPEED: u32 = 2
+priv const CELLS_PER_SPEED: u32 = 4
 
 /// The drop waits this many steps before it sets off, unless a direction is pressed first.
 pub const READY_STEPS: u32 = 60
@@ -133,7 +136,9 @@ pub fn Game.heading(game: Game) -> u8 { game.heading }
 
 /// How many steps the drop needs for each cell, times `FULL_MOVE`.
 pub fn Game.speed(game: Game) -> u32 {
-    std.num.min(START_SPEED + game.eaten / CELLS_PER_SPEED, TOP_SPEED)
+    let easy = std.num.min(game.eaten, EASY_CELLS)
+    let speed = START_SPEED + easy / EASY_CELLS_PER_SPEED + (game.eaten - easy) / CELLS_PER_SPEED
+    std.num.min(speed, TOP_SPEED)
 }
 
 /// Whether the drop still swims.

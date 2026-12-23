@@ -71,7 +71,7 @@ priv fn advance_model(mut model: Model, pressed: u8, next_food: u16) {
         if direction != 0 { model.ready = 0 }
         if model.ready > 0 { return }
     } else {
-        let speed = 26 + model.eaten / 4
+        let speed = if model.eaten < 32 { 18 + model.eaten / 2 } else { 26 + model.eaten / 4 }
         model.time += if speed > 52 { 52 } else { speed }
     }
     if model.time < 256 { return }

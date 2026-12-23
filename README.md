@@ -39,7 +39,7 @@ When a game is over, "Copy replay" gives you the whole game as a short text, and
 
 This one is a short game of Vein:
 
-    bloodcade.vein.1.000007ea.1600.BJ6TKwOI7kBLpHJjiBLxYJqCK4fIzuBLxJJriBLxTJqCK5ZJiCKoCI7SLhVJ.SNVS-b
+    bloodcade.vein.2.000007ee.1180.AIqOKhHJiOKoKIrNLhKJjULpXJzMLpJJqGKwcIytBKhGJjSL.sniNTj
 
 ## What we haven't tried
 

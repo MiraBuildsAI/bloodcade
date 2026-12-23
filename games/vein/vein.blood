@@ -9,7 +9,7 @@ impl kit.Game for Game {
             title: "Vein"
             summary: "Eat cells and grow. Don't bite yourself."
             help: "Steer the drop with the arrow keys, by swiping, or with a gamepad. Eat cells to grow, and quickly: a fresh cell gives 5 points, an old one only 1. Don't hit the wall or yourself."
-            version: 1
+            version: 2
             buttons: kit.DIRECTIONS
         }
     }
