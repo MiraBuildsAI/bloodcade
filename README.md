@@ -8,11 +8,13 @@ A pack of small classic games that run on one web page, written in [Blood](https
   <img src="docs/images/menu.png" width="336" alt="The menu with the game Vein and a button to watch a replay">
 </p>
 
-The whole page is one file of 76 KB. It needs no server, loads nothing from anywhere, and works offline.
+The whole page is one file of 115 KB. It needs no server, loads nothing from anywhere, and works offline.
 
-The first game is **Vein**, our Snake: swim through a blood vessel, eat cells and grow, and don't hit the wall or yourself. A cell is fresh when it appears and worth 5 points, and it fades to 1 point if you take the long way round.
+- **Vein**, our Snake: swim through a blood vessel, eat cells and grow, and don't hit the wall or yourself. A cell is fresh when it appears and worth 5 points, and it fades to 1 point if you take the long way round.
+- **Clot**: shapes of blood clot fall into a vessel. A full row dissolves, and more rows at once are worth far more. Eight rows fill the heart. Then you can let it beat: every cell falls into the gaps below it, and all rows that are full now dissolve together. It gets faster until the vessel is blocked.
+- **Platelet**: a platelet throws a drop of blood back up, and the drop knocks out viruses. Where it meets the platelet decides where it flies. Some viruses have a shell, swollen ones burst with everything around them, and now and then a helper falls out. After the ten levels it goes on, harder.
 
-This is version one, with one game.
+You can tell everything apart by its shape or brightness, not only by its color.
 
 ## Build and play
 
@@ -22,8 +24,9 @@ You need Blood 0.0.19, and Clang and LLD 19 or newer. Then:
 
 Open `build/bloodcade.html` in a browser. A double click is enough.
 
-- **PC:** arrow keys or WASD, `P` or `Escape` to pause, `M` for sound. A gamepad works too.
-- **Phone:** swipe anywhere on the game, or use the round pad.
+- **PC:** arrow keys or WASD, `P` or `Escape` to pause, `M` for sound. In Clot, up turns the shape, `Space` drops it, and `C` lets the heart beat. In Platelet, `Space` lets the drop go.
+- **Phone:** Vein takes swipes anywhere or the round pad. Clot has a pad for one thumb and big buttons for the other. In Platelet, drag anywhere to move the platelet, and tap to let the drop go.
+- **Gamepad:** the stick or the cross, and the lowest button for the main thing. Our tests cover it, but we haven't tried a real one.
 
 Going by the features it uses, it should work from Chrome 103, Firefox 113 and Safari 16.4 on. We tried it in Chrome 159 and Firefox 162 on Linux, with phone sizes and touch emulated in Chrome. We haven't tried a real phone or Safari yet.
 
@@ -39,28 +42,28 @@ Choose "Watch a replay" in the menu and paste it there. Hold any key to watch it
 
 ## How it's built
 
-- `kit/`: what every game needs. A steady clock of 60 steps a second, buttons, a screen of 144 by 192 pixels in ten colors, pictures and tunes written as text, sparks, scores and replays.
-- `games/vein/`: the rules, the pictures, the drawing and the sounds of Vein, one file each.
+- `kit/`: what every game needs. A steady clock of 60 steps a second, buttons and fingers, a screen of 144 by 192 pixels in ten colors, pictures and tunes written as text, sparks, scores and replays.
+- `games/vein/`, `games/clot/` and `games/platelet/`: the rules, the pictures, the drawing and the sounds of each game, one file each. The levels of Platelet are small text grids in `games/platelet/levels.blood`, and the shapes of Clot are in `games/clot/shapes.blood`.
 - `web/`: the page. `page.blood` does the work, `exports.blood` is what JavaScript can call, and `page/` has the HTML, the CSS and a thin script that carries pixels, sound, buttons and saved text to and from Blood.
 - `tools/`: programs and scripts that build, check and measure the page.
 
-All colors are in `kit/colors.blood`. The pictures are in `games/vein/pictures.blood`, `web/icons.blood` and `kit/font.blood`: small grids of letters, where each letter is a color. A wrong letter or an uneven row stops the build and names the picture.
+All colors are in `kit/colors.blood`. The pictures are in the `pictures.blood` of each game, `web/icons.blood` and `kit/font.blood`: small grids of letters, where each letter is a color. A wrong letter or an uneven row stops the build and names the picture.
 
 ## Add a game
 
 1. Make a folder `games/NAME/` with a `package.blood` like Vein's, and a type that implements `kit.Game` from `kit/game.blood`: start, step, draw, and a few words about itself. A game never asks for the time, the network or real chance.
 2. Add it to the list in `web/games.blood`, and as a dependency in `web/package.blood`.
 
-The menu, scores, sounds, replays, touch pad and the checks below then work for it too. The touch pad only has the four directions so far. A game that needs an action button gets it from a tap on the picture.
+The menu, scores, sounds, replays, touch controls and the checks below then work for it too. The menu has room for three games side by side, and a fourth starts a new row. In `kit.About` a game says which directions it uses, which big buttons it needs and what they are called, or that a finger drags something. The page shows only those.
 
 ## Tests
 
-    blood test          # the rules, the kit and the page's logic, about 8 seconds
-    tools/check.sh      # the built page against the native build, about 15 seconds, needs node
+    blood test          # the rules, the kit and the page's logic, about 15 seconds
+    tools/check.sh      # the built page against the native build, about 45 seconds, needs node
 
-`blood test` plays 13,600 games of Vein with robots, and after every step compares them with a second version of the rules that is written to be obvious instead of fast. Another robot fills the whole vessel.
+`blood test` plays thousands of games with robots, 13,600 of Vein, 4,800 of Clot and 350 of Platelet, and after every step compares them with a second version of the rules that is written to be obvious instead of fast. Better robots fill the whole vessel in Vein, dissolve more than 400 rows in Clot, and clear all ten levels of Platelet. After every step in Platelet, the tests also check that no drop is inside anything or has left the vessel except at the bottom, and that each one still moves.
 
-`tools/check.sh` plays robot games in the built page's own module. Every frame needs the same state and the same pixels as in the native build. It also plays for an hour to see that memory doesn't grow, and tries 20,000 damaged replays.
+`tools/check.sh` plays robot games in the built page's own module, with keys and with a dragging finger. Every frame needs the same state and the same pixels as in the native build. It also plays for an hour and a half to see that memory doesn't grow, and tries 20,000 damaged replays.
 
 ## Size and speed
 
@@ -70,17 +73,17 @@ Measured on 23 December 2026 on an Intel Core i9-14900K that was busy with other
 
 | | Plain | gzip | Brotli |
 |---|---|---|---|
-| The whole page | 76.0 KB | 48.5 KB | 46.1 KB |
-| Only the Blood module | 94.1 KB | 40.9 KB | 35.2 KB |
+| The whole page | 114.9 KB | 76.3 KB | 73.6 KB |
+| Only the Blood module | 166.3 KB | 68.5 KB | 57.0 KB |
 
 The module is packed inside the page, which is why the page is smaller.
 
 | One frame: a step, drawing, and the pixels for the canvas | Average | 1 in 1000 is slower than |
 |---|---|---|
-| In V8, the engine of Chrome | 0.06 to 0.09 ms | 0.08 to 0.45 ms |
-| Native | 0.02 to 0.05 ms | 0.04 to 0.10 ms |
+| In V8, the engine of Chrome | 0.04 to 0.07 ms | 0.09 to 0.16 ms |
+| Native | 0.02 to 0.04 ms | 0.04 to 0.09 ms |
 
-A 60 Hz screen gives each frame 16.7 ms. The numbers are ranges because other programs on that PC moved them that much. They don't include the browser putting the canvas on the screen. While playing, a frame asks for no memory at all.
+A 60 Hz screen gives each frame 16.7 ms. The numbers are ranges over the three games, and because other programs on that PC moved them. They don't include the browser putting the canvas on the screen. While playing, a frame asks for no memory at all.
 
 ## License
 
