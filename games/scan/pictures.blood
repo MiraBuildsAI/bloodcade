@@ -1,0 +1,201 @@
+/// Every picture in Scan, as text. The letters are the colors in `kit/colors.blood`.
+namespace scan
+
+/// A cell of the tissue before it is opened. The kernels lie differently, so it looks grown.
+priv const CELLS: [kit.Picture; 4] = [
+    tissue_cell("""
+        ...rrrrrrrrrr...
+        ..rmmmmmmmmmmm..
+        .rmmmmmmmmmmmmm.
+        rmmmmmmmmmmmmmmm
+        rmmmdddmmmmmmmmm
+        rmmdrrddmmmmmmmm
+        rmmdrrrdmmmmmmmm
+        rmmddrrdmmmmmmmd
+        rmmmddddmmmmmmmd
+        rmmmmmmmmmmmmmmd
+        rmmmmmmmmmmmmmmd
+        rmmmmmmmmmmdmmmd
+        mmmmmmmmmmmmmmmd
+        .mmmmmmmmmmmmmd.
+        ..mmmmmmmmmmdd..
+        ...dddddddddd...
+        """)
+    tissue_cell("""
+        ...rrrrrrrrrr...
+        ..rmmmmmmmmmmm..
+        .rmmmmmmmmmmmmm.
+        rmmmmmmmmmmmmmmm
+        rmmmmmmmmmmmmmmm
+        rmmmmmmmmdddmmmm
+        rmmdmmmmdrrddmmm
+        rmmmmmmmdrrrdmmd
+        rmmmmmmmddrrdmmd
+        rmmmmmmmmddddmmd
+        rmmmmmmmmmmmmmmd
+        rmmmmmmmmmmmmmmd
+        mmmmmmmmmmmmmmmd
+        .mmmmmmmmmmmmmd.
+        ..mmmmmmmmmmdd..
+        ...dddddddddd...
+        """)
+    tissue_cell("""
+        ...rrrrrrrrrr...
+        ..rmmmmmmmmmmm..
+        .rmmmmmmmmmmmmm.
+        rmmmmmmmmmmdmmmm
+        rmmmmmmmmmmmmmmm
+        rmmmmmmmmmmmmmmm
+        rmmmmdddmmmmmmmm
+        rmmmdrrddmmmmmmd
+        rmmmdrrrdmmmmmmd
+        rmmmddrrdmmmmmmd
+        rmmmmddddmmmmmmd
+        rmmmmmmmmmmmmmmd
+        mmmmmmmmmmmmmmmd
+        .mmmmmmmmmmmmmd.
+        ..mmmmmmmmmmdd..
+        ...dddddddddd...
+        """)
+    tissue_cell("""
+        ...rrrrrrrrrr...
+        ..rmmmmmmmmmmm..
+        .rmmmmmmmmmmmmm.
+        rmmmmmmmmmmmmmmm
+        rmmmmmmmdddmmmmm
+        rmmmmmmdrrddmmmm
+        rmmmmmmdrrrdmmmm
+        rmmmmmmddrrdmmmd
+        rmmmmmmmddddmmmd
+        rmmmmmmmmmmmmmmd
+        rmmmmmmmmmmmmmmd
+        rmmdmmmmmmmmmmmd
+        mmmmmmmmmmmmmmmd
+        .mmmmmmmmmmmmmd.
+        ..mmmmmmmmmmdd..
+        ...dddddddddd...
+        """)
+]
+
+priv fn tissue_cell(text: str) -> kit.Picture { kit.picture(text) }
+
+/// The same shape in one piece, for a cell that opens or is touched.
+priv const BLANK: kit.Picture = kit.picture("""
+    ...wwwwwwwwww...
+    ..wwwwwwwwwwww..
+    .wwwwwwwwwwwwww.
+    wwwwwwwwwwwwwwww
+    wwwwwwwwwwwwwwww
+    wwwwwwwwwwwwwwww
+    wwwwwwwwwwwwwwww
+    wwwwwwwwwwwwwwww
+    wwwwwwwwwwwwwwww
+    wwwwwwwwwwwwwwww
+    wwwwwwwwwwwwwwww
+    wwwwwwwwwwwwwwww
+    wwwwwwwwwwwwwwww
+    .wwwwwwwwwwwwww.
+    ..wwwwwwwwwwww..
+    ...wwwwwwwwww...
+    """)
+
+/// A virus, with an eye for each side.
+priv const VIRUS: kit.Picture = kit.picture("""
+    ......g......
+    .g...ggg...g.
+    ..gggggggggb.
+    ..gggggggggb.
+    .gwwgggggwwb.
+    .gwkggggwkgb.
+    ggggggggggggb
+    .gggkgkgkggb.
+    ..gggkgkggbb.
+    ..bgggggggbb.
+    .b...bbb...b.
+    ......b......
+    """)
+
+/// A white cell with a full belly. The rest of the virus shows through.
+priv const WHITE_CELL: kit.Picture = kit.picture("""
+    ....wwwwww....
+    ..wwwwwwwwww..
+    .wwwwwwwwwwww.
+    .wwkwwwwwwkww.
+    wwkwkwwwwkwkww
+    wwwwwwwwwwwwww
+    wwpwwwkkwwwpww
+    wwwwwwwwwwwwwp
+    wwwwggwwggwwwp
+    .wwwwggggwwwp.
+    .wwwggwwggwpp.
+    ..wwwwwwwppp..
+    ....pppppp....
+    """)
+
+/// Four cells: a board.
+priv const BOARD_ICON: kit.Picture = kit.picture("""
+    .rrr..rrr.
+    rmmmrrmmmr
+    rmmmrrmmmr
+    .rrr..rrr.
+    ..........
+    .rrr..rrr.
+    rmmmrrmmmr
+    rmmmrrmmmr
+    .rrr..rrr.
+    """)
+
+// Small ones for the counts below the board.
+priv const VIRUS_ICON: kit.Picture = kit.picture("""
+    ....g....
+    .g.ggg.g.
+    ..ggggg..
+    .gkgggkb.
+    ggkgggkgb
+    .ggggggb.
+    ..gkkgb..
+    .b.bbb.b.
+    ....b....
+    """)
+priv const WHITE_CELL_ICON: kit.Picture = kit.picture("""
+    ..wwwww..
+    .wwwwwww.
+    wwkwwwkww
+    wwkwwwkww
+    wwwwwwwwp
+    wwwkkkwwp
+    wwwwwwwwp
+    .wwwwwpp.
+    ..ppppp..
+    """)
+
+/// A drop that waits for its turn.
+priv const SPARE: kit.Picture = kit.picture("""
+    ..r..
+    .rrr.
+    rorrr
+    rorrr
+    rrrrr
+    .rrr.
+    """)
+
+/// The hero, without its eyes and its mouth.
+priv const HERO: kit.Picture = kit.picture("""
+    ......r.......
+    ......rr......
+    .....rrr......
+    .....rorr.....
+    ....rroorr....
+    ....roorrr....
+    ...rroorrrr...
+    ..rroorrrrrr..
+    ..roorrrrrrr..
+    .rroorrrrrrrr.
+    .rorrrrrrrrrr.
+    .rorrrrrrrrrm.
+    .rrrrrrrrrrrm.
+    .rrrrrrrrrrmm.
+    ..rrrrrrrrmm..
+    ...mrrrrmmm...
+    .....mmmm.....
+    """)

@@ -1,0 +1,357 @@
+namespace scan
+
+/// How a test plays.
+@derive(Copy)
+priv enum Player {
+    /// Presses anything at any time, and taps anywhere.
+    Wild
+    /// Plays like the robot, but now and then it does something else for a while.
+    Clumsy
+    /// Never makes a mistake.
+    Careful
+}
+
+@derive(Copy)
+priv struct Moves { buttons: u8, tap: Option<kit.Tap> }
+
+/// What the player does in the next step.
+priv fn play(player: Player, game: Game, last: u8, step: u64, mut random: std.rand.Rng) -> Moves {
+    let wild = Moves { buttons: last, tap: .None }
+    if random.below(6) == 0 { wild.buttons = random.next().to_u8() & kit.GAME_BUTTONS }
+    if random.below(30) == 0 {
+        let (x, y) = (random.below(144).to_i32(), random.below(192).to_i32())
+        wild.tap = .Some(kit.Tap { x, y, is_long: random.below(2) == 0 })
+    }
+    let is_wild = match player {
+        .Careful => false
+        .Wild => true
+        .Clumsy => step / 40 % 12 == 11
+    }
+    if is_wild { wild } else { Moves { buttons: robot_buttons(game), tap: robot_tap(game) } }
+}
+
+/// Where the viruses of a game are.
+priv fn virus_places(game: Game) -> Vec<Place> {
+    [place for place in all_places() if game.viruses >> (place.y * 8 + place.x).to_u64() & 1 == 1]
+}
+
+/// Plays one game next to the slow model and gives the game as it was in the end.
+priv fn play_beside_model(player: Player, seed: u64, max_steps: u64) -> kit.Round<Game> {
+    let random = std.rand.seeded(seed)
+    let round: kit.Round<Game> = kit.start_round(seed.to_u32())
+    let model = new_model()
+    // The page lets only one button go down in a step, so every player goes through it too.
+    let buttons = kit.Buttons.new()
+    let moves = Moves { buttons: 0, tap: .None }
+    let held: u8 = 0
+    for step in 0..max_steps {
+        moves = play(player, round.game(), moves.buttons, step, mut random)
+        buttons.set(.Keyboard, moves.buttons)
+        let down = buttons.take_step() & kit.GAME_BUTTONS
+        let score = model.score
+        let is_waiting = round.game().phase is .Fresh
+        round.step(down, 0, moves.tap)
+        // The viruses hide when the first cell is known, so the model only gets to know them then. The
+        // first cell never touches one, so none can be gone already.
+        let viruses: Vec<Place> = if is_waiting { virus_places(round.game()) } else { [] }
+        advance_model(mut model, down, down & ~held, moves.tap, viruses)
+        held = down
+        check_model(model, round.game(), round.stage())
+        if model.score != score || step % 64 == 0 { check_model_cells(model, round.game()) }
+        if round.stage().is_over() { break }
+    }
+    check_model_cells(model, round.game())
+    round
+}
+
+test "wild players: every step is what the slow rules say" (seed: u64) {
+    let boards: u32 = 0
+    for i in 0..60 {
+        let round = play_beside_model(.Wild, seed * 100_000 + i, 20_000)
+        assert round.stage().outcome() is .Lost
+        boards += round.game().board
+    }
+    // Some solve a board by chance.
+    assert boards > 0
+}
+
+test "clumsy players: every step is what the slow rules say" (seed: u64) {
+    let (won, wasted, boards) = (0u32, 0u32, 0u32)
+    for i in 0..40 {
+        let round = play_beside_model(.Clumsy, seed * 100_000 + i, 20_000)
+        if round.stage().outcome() is .Won { won += 1 }
+        if round.game().burst != 0 { wasted += 1 }
+        boards += round.game().board
+    }
+    assert boards > 100 && wasted > 0
+}
+
+test "careful players win every game: no board needs a guess" (seed: u64) {
+    for i in 0..12 {
+        let round = play_beside_model(.Careful, seed * 100_000 + i, 20_000)
+        assert round.stage().outcome() is .Won
+        // Three boards brought a drop, and one of them found no room.
+        assert round.game().spares == 3 && round.game().burst == 0
+        assert round.stage().score > 2500
+    }
+}
+
+// Now one rule at a time.
+
+/// A board with these viruses and with the cells in `open` open already.
+priv fn new_board(viruses: u64, open: u64) -> Game {
+    let game = new_game(1)
+    game.phase = .Playing
+    game.viruses = viruses
+    game.open = open
+    game
+}
+
+/// A set of cells from a drawing with eight rows. Every `#` is a cell.
+priv fn cells_in(drawing: str) -> u64 {
+    let cells: u64 = 0
+    let count: u64 = 0
+    for i in 0..drawing.len() {
+        let letter = drawing.byte(i)
+        if letter == '#' { cells |= only(count) }
+        if letter == '#' || letter == '.' { count += 1 }
+    }
+    assert count == CELL_COUNT
+    cells
+}
+
+priv fn tap(mut game: Game, mut stage: kit.Stage, cell: u64, is_long: bool) {
+    let (x, y) = middle_of(cell)
+    game.advance(kit.Input { held: 0, pressed: 0, tap: .Some(kit.Tap { x, y, is_long }) }, mut stage)
+}
+
+priv fn press(mut game: Game, mut stage: kit.Stage, button: u8) {
+    game.advance(kit.Input { held: button, pressed: button }, mut stage)
+    game.advance(kit.Input { held: 0, pressed: 0 }, mut stage)
+}
+
+test "the first cell opens an area, whether by a tap or a long press, and never costs a white cell" {
+    for cell in 0..CELL_COUNT {
+        for is_long in [false, true] {
+            let game = new_game(cell.to_u32())
+            let stage = kit.Stage.new(1)
+            tap(mut game, mut stage, cell, is_long)
+            assert game.phase is .Playing && game.number(cell) == .Some(0)
+            assert game.open & around(only(cell)) == around(only(cell))
+            assert game.white_cells == virus_count(0) + SPARE_WHITE_CELLS && game.spares == FIRST_SPARES
+            // The first cell is luck, so each cell is one point however far it goes.
+            assert stage.score == game.open.popcount().to_u32()
+        }
+    }
+}
+
+test "neighbors stop at the edge of the board" {
+    assert around(only(0)) == only(1) | only(8) | only(9)
+    assert around(only(7)) == only(6) | only(14) | only(15)
+    assert around(only(56)) == only(48) | only(49) | only(57)
+    assert around(only(63)) == only(62) | only(54) | only(55)
+    assert around(only(27)) == cells_in("""
+        ........
+        ........
+        ..###...
+        ..#.#...
+        ..###...
+        ........
+        ........
+        ........
+        """)
+    assert around(0) == 0 && around(only(0) | only(1)) == only(0) | only(1) | only(2) | only(8) | only(9) | only(10)
+}
+
+test "a chain opens wave by wave, and each wave is worth a point more" {
+    let open = cells_in("""
+        ........
+        ........
+        ........
+        ........
+        ........
+        ........
+        ........
+        ########
+        """)
+    // One virus above the open row, and two at the top with a healthy cell between them.
+    let game = new_board(only(51) | only(0) | only(2), open)
+    let stage = kit.Stage.new(1)
+    assert game.number(59) == .Some(1)
+    tap(mut game, mut stage, 51, true)
+    // From the bottom row it goes up row by row, until the numbers around the other two stop it.
+    assert game.number(59) == .Some(0) && game.eaten == only(51)
+    assert game.wave_count == 7
+    // The first wave has only seven cells, because the white cell is in its row, and the last one five.
+    assert stage.score == VIRUS_POINTS + 7 + 8 * (2 + 3 + 4 + 5 + 6) + 5 * 7
+    assert ~game.open == only(0) | only(1) | only(2) | only(51) && game.phase is .Playing
+}
+
+test "waves sound one after the other, each a step higher" {
+    let game = new_board(only(51) | only(0) | only(2), 0xff00_0000_0000_0000)
+    let stage = kit.Stage.new(1)
+    tap(mut game, mut stage, 51, true)
+    assert stage.sounds() == 1 << SOUND_WAVE | 1 << SOUND_EAT
+    let heard: Vec<u32> = []
+    for _ in 0..60 {
+        let quiet = kit.Stage.new(1)
+        game.advance(kit.Input { held: 0, pressed: 0 }, mut quiet)
+        if quiet.sounds() != 0 { heard.push(quiet.sounds().trailing_zeros()) }
+    }
+    assert heard == [1, 2, 3, 4, 5, 6]
+}
+
+test "opening a virus costs a drop, and the last one ends the game" {
+    let game = new_board(only(0) | only(2) | only(4) | only(6), 0xff00_0000_0000_0000)
+    let stage = kit.Stage.new(1)
+    tap(mut game, mut stage, 0, false)
+    assert game.spares == 1 && game.burst == only(0) && game.viruses == only(2) | only(4) | only(6)
+    tap(mut game, mut stage, 2, false)
+    assert game.spares == 0 && game.phase is .Playing
+    // The same place again does nothing.
+    tap(mut game, mut stage, 2, false)
+    assert game.phase is .Playing
+    tap(mut game, mut stage, 4, false)
+    assert game.phase is .Ending && !stage.is_over()
+    for _ in 0..ENDING_STEPS - 1 { tap(mut game, mut stage, 6, false) }
+    assert !stage.is_over()
+    tap(mut game, mut stage, 6, false)
+    assert stage.outcome() is .Lost
+}
+
+test "a white cell that finds no virus is lost, and the cell it opens is worth nothing" {
+    let game = new_board(only(0) | only(63), 0)
+    let stage = kit.Stage.new(1)
+    let count = game.white_cells
+    tap(mut game, mut stage, 1, true)
+    assert game.white_cells == count - 1 && game.open == only(1) && stage.score == 0
+    assert game.spares == FIRST_SPARES
+    // An open cell doesn't cost one.
+    tap(mut game, mut stage, 1, true)
+    assert game.white_cells == count - 1
+}
+
+test "without white cells a long press does nothing, and a tap still opens" {
+    let game = new_board(only(0) | only(63), 0)
+    let stage = kit.Stage.new(1)
+    game.white_cells = 0
+    tap(mut game, mut stage, 0, true)
+    assert game.viruses == only(0) | only(63) && game.eaten == 0
+    tap(mut game, mut stage, 1, false)
+    assert game.open == only(1) && stage.score == 1
+}
+
+test "with all healthy cells open the rest is eaten, and spare white cells are worth more" {
+    let viruses = only(0) | only(9)
+    let game = new_board(viruses, ~viruses & ~only(63))
+    let stage = kit.Stage.new(1)
+    game.white_cells = 4
+    tap(mut game, mut stage, 63, false)
+    assert game.phase is .Cleared && game.eaten == viruses && game.viruses == 0
+    assert game.white_cells == 2
+    assert stage.score == 1 + 2 * VIRUS_POINTS + BOARD_POINTS + 2 * WHITE_CELL_POINTS
+}
+
+test "a solved board stays for a moment, and a tap goes on sooner but not at once" {
+    for is_tapping in [false, true] {
+        let viruses = only(0)
+        let game = new_board(viruses, ~viruses)
+        let stage = kit.Stage.new(1)
+        tap(mut game, mut stage, 0, true)
+        assert game.phase is .Cleared
+        let steps: u32 = 0
+        while game.phase is .Cleared {
+            if is_tapping { tap(mut game, mut stage, 5, false) }
+            else { game.advance(kit.Input { held: 0, pressed: 0 }, mut stage) }
+            steps += 1
+        }
+        assert game.phase is .Fresh && game.board == 1 && game.open == 0
+        assert game.white_cells == virus_count(1) + SPARE_WHITE_CELLS
+        assert steps == if is_tapping { SHORTEST_CLEARED_STEPS + 1 } else { SHORTEST_CLEARED_STEPS + CLEARED_STEPS + 1 }
+    }
+}
+
+test "every third board brings a drop, up to three" {
+    let game = new_game(1)
+    let stage = kit.Stage.new(1)
+    let spares: Vec<u32> = []
+    for _ in 1..BOARD_COUNT {
+        game.phase = .Cleared
+        game.time = 1000
+        tap(mut game, mut stage, 0, false)
+        spares.push(game.spares)
+    }
+    assert spares == [2, 2, 3, 3, 3, 3, 3, 3, 3]
+}
+
+test "the last board wins the game, and drops that are left count" {
+    let viruses = only(0)
+    let game = new_board(viruses, ~viruses)
+    game.board = BOARD_COUNT - 1
+    game.white_cells = 1
+    let stage = kit.Stage.new(1)
+    tap(mut game, mut stage, 0, true)
+    assert stage.score == VIRUS_POINTS + BOARD_POINTS + 2 * SPARE_POINTS
+    while !stage.is_over() { game.advance(kit.Input { held: 0, pressed: 0 }, mut stage) }
+    assert stage.outcome() is .Won
+}
+
+test "a place on the screen is a cell, and beside the board there is none" {
+    for y in 0i32..kit.HEIGHT {
+        for x in 0i32..kit.WIDTH {
+            let expected: Option<u64> = if y < 18 || y >= 162 { .None } else { .Some(((y - 18) / 18 * 8 + x / 18).to_u64()) }
+            assert cell_at(x, y) == expected
+        }
+    }
+    for cell in 0..CELL_COUNT {
+        let (x, y) = middle_of(cell)
+        assert cell_at(x, y) == .Some(cell)
+    }
+}
+
+test "the keys do all that a finger does" {
+    let game = new_board(only(0) | only(2) | only(63), 0)
+    let stage = kit.Stage.new(1)
+    // The cursor starts near the middle, in the fourth column and row.
+    for _ in 0..9 { press(mut game, mut stage, kit.LEFT) }
+    for _ in 0..9 { press(mut game, mut stage, kit.UP) }
+    assert game.cursor == 0
+    press(mut game, mut stage, kit.EXTRA)
+    assert game.eaten == only(0)
+    press(mut game, mut stage, kit.RIGHT)
+    press(mut game, mut stage, kit.DOWN)
+    press(mut game, mut stage, kit.FIRE)
+    assert game.open & only(9) != 0 && game.cursor == 9
+    for _ in 0..9 { press(mut game, mut stage, kit.RIGHT) }
+    for _ in 0..9 { press(mut game, mut stage, kit.DOWN) }
+    assert game.cursor == 63
+}
+
+test "a held key moves on, slowly at first" {
+    let game = new_board(only(0), 0)
+    let stage = kit.Stage.new(1)
+    game.cursor = 0
+    game.advance(kit.Input { held: kit.RIGHT, pressed: kit.RIGHT }, mut stage)
+    let moves: Vec<u32> = []
+    for step in 1u32..50 {
+        let before = game.cursor
+        game.advance(kit.Input { held: kit.RIGHT, pressed: 0 }, mut stage)
+        if game.cursor != before { moves.push(step) }
+    }
+    assert moves == [16, 22, 28, 34, 40, 46]
+}
+
+test "the numbers are looked at one by one first, and then in pairs" {
+    // The bottom row is open, and in the row above it are three viruses. Every number is 1, and every
+    // one touches two or three hidden cells.
+    let viruses = only(48) | only(51) | only(54)
+    let open: u64 = 0xff00_0000_0000_0000
+    assert find_sure(open, 0, viruses, false) == Sure { healthy: 0, infected: 0 }
+    // The number in the corner has only cells that the one beside it touches too, so the cell that the
+    // other one has more is healthy.
+    assert find_sure(open, 0, viruses, true) == Sure { healthy: only(50) | only(53), infected: 0 }
+    // With those open, single numbers are enough again: the ones in the corner have two hidden cells, and
+    // the new one beside them says which.
+    let more = find_sure(open | only(50) | only(53), 0, viruses, true)
+    assert more.infected & ~viruses == 0 && more.healthy & viruses == 0 && more.infected | more.healthy != 0
+}

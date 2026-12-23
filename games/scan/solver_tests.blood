@@ -1,0 +1,170 @@
+/// A second way to solve a board, to prove that `lay_board` leaves nothing to guess. It knows only the
+/// numbers of open cells, tries out every way the viruses could lie, and calls a cell certain when it's
+/// the same in all of them. It shares nothing with `boards.blood`.
+namespace scan
+
+/// What a player knows: for each open cell, its number.
+priv struct Puzzle {
+    /// The number of each open cell, or -1 for a hidden one and -2 for a virus that was found.
+    numbers: Vec<i32>
+    /// The cells beside each cell.
+    beside: Vec<Vec<i32>>
+}
+
+priv const HIDDEN: i32 = -1
+priv const FOUND: i32 = -2
+
+priv fn cells_beside(cell: i32) -> Vec<i32> {
+    [place.y * 8 + place.x for place in neighbors(Place { x: cell % 8, y: cell / 8 })]
+}
+
+/// Whether the viruses can lie so that all numbers are right and `cell` is what `wish` says.
+priv fn Puzzle.allows(puzzle: Puzzle, cell: i32, wish: bool) -> bool {
+    let choice: [u8; 64] = [0; 64]
+    choice[cell.to_u64()] = if wish { 2 } else { 1 }
+    puzzle.can_finish(choice, cell)
+}
+
+/// Whether the number in an open cell can still come out right.
+priv fn Puzzle.fits(puzzle: Puzzle, choice: [u8; 64], open: i32) -> bool {
+    let (least, most) = (0i32, 0i32)
+    for beside in puzzle.beside[open.to_u64()] {
+        if puzzle.numbers[beside.to_u64()] != HIDDEN { continue }
+        if choice[beside.to_u64()] == 2 { least += 1 }
+        if choice[beside.to_u64()] != 1 { most += 1 }
+    }
+    let number = puzzle.numbers[open.to_u64()]
+    least <= number && number <= most
+}
+
+/// Whether these choices can go on to the end. 0 stands for not decided, 1 for healthy and 2 for a virus.
+/// `last` is the cell that was decided last.
+priv fn Puzzle.can_finish(puzzle: Puzzle, choice: [u8; 64], last: i32) -> bool {
+    for open in puzzle.beside[last.to_u64()] {
+        if puzzle.numbers[open.to_u64()] >= 0 && !puzzle.fits(choice, open) { return false }
+    }
+    // The open cell with the fewest choices left comes next.
+    let best: i32 = -1
+    let best_count: i32 = 100
+    for open in 0i32..64 {
+        if puzzle.numbers[open.to_u64()] < 0 { continue }
+        let (left, viruses) = (0i32, 0i32)
+        for beside in puzzle.beside[open.to_u64()] {
+            if puzzle.numbers[beside.to_u64()] != HIDDEN { continue }
+            if choice[beside.to_u64()] == 0 { left += 1 }
+            if choice[beside.to_u64()] == 2 { viruses += 1 }
+        }
+        if left == 0 { continue }
+        let missing = puzzle.numbers[open.to_u64()] - viruses
+        let count = if missing == 0 || missing == left { 0 } else { left }
+        if count < best_count {
+            best = open
+            best_count = count
+        }
+    }
+    if best < 0 { return true }
+    for beside in puzzle.beside[best.to_u64()] {
+        let at = beside.to_u64()
+        if puzzle.numbers[at] != HIDDEN || choice[at] != 0 { continue }
+        for value in [1u8, 2] {
+            let next = choice
+            next[at] = value
+            if puzzle.can_finish(next, beside) { return true }
+        }
+        return false
+    }
+    true
+}
+
+/// Solves a board from its first cell on and says how many cells had to be guessed, which should be
+/// none. Every certain cell is checked against where the viruses really are.
+priv fn count_stuck(viruses: u64, first: u64) -> u32 fails { std.NotFound } {
+    let real: Vec<bool> = [viruses >> cell & 1 == 1 for cell in 0u64..64]
+    let puzzle = Puzzle { numbers: Vec.filled(64, HIDDEN), beside: [cells_beside(cell) for cell in 0i32..64] }
+    let found: Vec<bool> = Vec.filled(64, false)
+    let to_open: Vec<i32> = [first.to_i32()]
+    loop {
+        while !to_open.is_empty() {
+            let cell = to_open.pop()?
+            if puzzle.numbers[cell.to_u64()] != HIDDEN { continue }
+            assert !real[cell.to_u64()]
+            puzzle.numbers[cell.to_u64()] = 0
+        }
+        // The numbers count only the viruses that weren't found yet.
+        for cell in 0i32..64 {
+            if puzzle.numbers[cell.to_u64()] < 0 { continue }
+            let number: i32 = 0
+            for beside in cells_beside(cell) { if real[beside.to_u64()] && !found[beside.to_u64()] { number += 1 } }
+            puzzle.numbers[cell.to_u64()] = number
+            if number == 0 { for beside in cells_beside(cell) { if puzzle.numbers[beside.to_u64()] == HIDDEN { to_open.push(beside) } } }
+        }
+        if !to_open.is_empty() { continue }
+        let new: Vec<i32> = []
+        for cell in 0i32..64 {
+            if puzzle.numbers[cell.to_u64()] != HIDDEN { continue }
+            // Without a number beside it nobody can know anything.
+            let has_number = false
+            for beside in puzzle.beside[cell.to_u64()] { if puzzle.numbers[beside.to_u64()] >= 0 { has_number = true } }
+            if !has_number || puzzle.allows(cell, !real[cell.to_u64()]) { continue }
+            if real[cell.to_u64()] { new.push(cell) } else { to_open.push(cell) }
+        }
+        for cell in new {
+            found[cell.to_u64()] = true
+            puzzle.numbers[cell.to_u64()] = FOUND
+        }
+        if !new.is_empty() || !to_open.is_empty() { continue }
+        let healthy: u32 = 0
+        let missing: u32 = 0
+        for cell in 0u64..64 {
+            if puzzle.numbers[cell] != HIDDEN { continue }
+            if real[cell] { missing += 1 } else { healthy += 1 }
+        }
+        // Either end is enough: all viruses found, or everything else open.
+        return std.num.min(healthy, missing)
+    }
+}
+
+test "every board can be solved without a guess, and says so in numbers alone" (seed: u64) {
+    for i in 0u64..20 {
+        for board in 0u32..BOARD_COUNT {
+            let first = (seed * 23 + i * 7 + board.to_u64() * 5) % 64
+            let viruses = lay_board((seed * 20 + i).to_u32(), board, first)
+            assert count_stuck(viruses, first)? == 0
+        }
+    }
+}
+
+test "the solver sees when a board can't be solved" {
+    // Two viruses in the corners at the top of a wall: nothing tells which of the cells above are healthy.
+    let wall: u64 = 0b1111_1111 << 8
+    assert count_stuck(wall | 1, 60)? == 1
+    // The only virus is in a corner behind open cells.
+    assert count_stuck(1, 63)? == 0
+    assert count_stuck(0, 5)? == 0
+}
+
+test "a board has its viruses, none near the first cell, and the same ones each time" (seed: u64) {
+    let fewer: u32 = 0
+    for i in 0u32..100 {
+        for board in 0u32..BOARD_COUNT {
+            let first = (i.to_u64() * 11 + board.to_u64()) % 64
+            let viruses = lay_board(seed.to_u32() * 1000 + i, board, first)
+            assert viruses == lay_board(seed.to_u32() * 1000 + i, board, first)
+            for place in neighbors(Place { x: first.to_i32() % 8, y: first.to_i32() / 8 }) {
+                assert viruses >> (place.y * 8 + place.x).to_u64() & 1 == 0
+            }
+            assert viruses >> first & 1 == 0
+            let count = viruses.popcount().to_u32()
+            assert count <= virus_count(board)
+            if count < virus_count(board) { fewer += 1 }
+        }
+    }
+    // One board in some thousands has a virus less, because it couldn't be solved with all of them.
+    assert fewer <= 1
+}
+
+test "boards of different seeds and numbers differ" {
+    let boards: Vec<u64> = []
+    for seed in 0u32..200 { for board in 3u32..6 { boards.push(lay_board(seed, board, 27)) } }
+    for i in 0..boards.len() { for j in 0..i { assert boards[i] != boards[j] } }
+}

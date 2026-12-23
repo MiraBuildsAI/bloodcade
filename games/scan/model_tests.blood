@@ -1,0 +1,263 @@
+/// The rules of Scan once more, written to be obvious instead of fast, to compare the real game with
+/// after every step. It works with rows of cells instead of sets, and shares nothing with
+/// `rules.blood` but the numbers of the buttons.
+namespace scan
+
+@derive(Copy, Eq, Show)
+priv enum Look { Hidden, Open, Eaten, Burst }
+
+@derive(Copy, Eq, Show)
+priv struct Place { x: i32, y: i32 }
+
+@derive(Copy, Eq, Show)
+priv enum Now { Waiting, Playing, Solved, Losing, Lost, Won }
+
+priv struct Model {
+    looks: Vec<Vec<Look>>
+    has_virus: Vec<Vec<bool>>
+    now: Now
+    /// Steps since `now` changed.
+    since: i32
+    board: i32
+    drops: i32
+    white_cells: i32
+    score: i32
+    cursor: Place
+    /// Steps since a direction went down, or -1 when none is held.
+    steering: i32
+    /// Waves of the last chain.
+    waves: i32
+}
+
+priv fn new_model() -> Model {
+    let model = Model {
+        looks: []
+        has_virus: []
+        now: .Waiting
+        since: 0
+        board: 1
+        drops: 2
+        white_cells: 0
+        score: 0
+        cursor: Place { x: 3, y: 3 }
+        steering: -1
+        waves: 0
+    }
+    model.clear_board()
+    model
+}
+
+priv fn Model.clear_board(mut model: Model) {
+    model.looks = []
+    model.has_virus = []
+    for _ in 0..8 {
+        model.looks.push([.Hidden, .Hidden, .Hidden, .Hidden, .Hidden, .Hidden, .Hidden, .Hidden])
+        model.has_virus.push([false, false, false, false, false, false, false, false])
+    }
+    // Board 1 has 7 viruses, and each one after it has one more.
+    model.white_cells = model.board + 6 + 2
+    model.waves = 0
+}
+
+priv fn all_places() -> Vec<Place> {
+    let places: Vec<Place> = []
+    for y in 0i32..8 { for x in 0i32..8 { places.push(Place { x, y }) } }
+    places
+}
+
+priv fn neighbors(of: Place) -> Vec<Place> {
+    let places: Vec<Place> = []
+    for y in of.y - 1..of.y + 2 {
+        for x in of.x - 1..of.x + 2 {
+            if x >= 0 && y >= 0 && x < 8 && y < 8 && !(x == of.x && y == of.y) { places.push(Place { x, y }) }
+        }
+    }
+    places
+}
+
+priv fn Model.look(model: Model, at: Place) -> Look { model.looks[at.y.to_u64()][at.x.to_u64()] }
+
+priv fn Model.set_look(mut model: Model, at: Place, look: Look) { model.looks[at.y.to_u64()][at.x.to_u64()] = look }
+
+priv fn Model.is_infected(model: Model, at: Place) -> bool { model.has_virus[at.y.to_u64()][at.x.to_u64()] }
+
+priv fn Model.number(model: Model, at: Place) -> i32 {
+    let count: i32 = 0
+    for place in neighbors(at) { if model.is_infected(place) { count += 1 } }
+    count
+}
+
+priv fn Model.virus_count(model: Model) -> i32 {
+    let count: i32 = 0
+    for place in all_places() { if model.is_infected(place) { count += 1 } }
+    count
+}
+
+/// Moves on by one step. `viruses` is where the real game hid them, which only counts on a new board.
+priv fn advance_model(mut model: Model, held: u8, pressed: u8, tap: Option<kit.Tap>, viruses: Vec<Place>) {
+    model.since += 1
+    let shown = model.waves * 5
+    match model.now {
+        .Lost | .Won => return
+        .Losing => {
+            if model.since == 110 { model.turn(.Lost) }
+            return
+        }
+        .Solved => {
+            let is_told = tap.is_some() || pressed & kit.FIRE != 0
+            let is_time = (is_told && model.since > shown + 45) || model.since > shown + 215
+            if is_time && model.board == 10 { model.turn(.Won) }
+            else if is_time {
+                model.board += 1
+                if model.board == 4 || model.board == 7 || model.board == 10 { model.drops = std.num.min(model.drops + 1, 3) }
+                model.clear_board()
+                model.turn(.Waiting)
+            }
+            return
+        }
+        _ => {}
+    }
+    model.steer(held, pressed)
+    if tap is .Some(place) {
+        let (x, y) = (place.x, place.y - 18)
+        if y < 0 || y >= 144 { return }
+        model.cursor = Place { x: x / 18, y: y / 18 }
+        model.touch(place.is_long, viruses)
+    } else if pressed & kit.EXTRA != 0 { model.touch(true, viruses) }
+    else if pressed & kit.FIRE != 0 { model.touch(false, viruses) }
+}
+
+priv fn Model.turn(mut model: Model, now: Now) {
+    model.now = now
+    model.since = 0
+}
+
+/// A held direction moves at once, again after 16 steps, and then after every 6.
+priv fn Model.steer(mut model: Model, held: u8, pressed: u8) {
+    let directions = kit.UP | kit.DOWN | kit.LEFT | kit.RIGHT
+    if held & directions == 0 {
+        model.steering = -1
+        return
+    }
+    let new = pressed & directions
+    model.steering = if new != 0 { 0 } else { model.steering + 1 }
+    let is_move = model.steering == 0 || (model.steering >= 16 && (model.steering - 16) % 6 == 0)
+    if !is_move { return }
+    let way = if new != 0 { new } else { held }
+    // Left and right together, or up and down, go nowhere.
+    if way & kit.LEFT != 0 && way & kit.RIGHT != 0 { way &= ~(kit.LEFT | kit.RIGHT) }
+    if way & kit.UP != 0 && way & kit.DOWN != 0 { way &= ~(kit.UP | kit.DOWN) }
+    if way & kit.LEFT != 0 { model.cursor.x = std.num.max(model.cursor.x - 1, 0) }
+    if way & kit.RIGHT != 0 { model.cursor.x = std.num.min(model.cursor.x + 1, 7) }
+    if way & kit.UP != 0 { model.cursor.y = std.num.max(model.cursor.y - 1, 0) }
+    if way & kit.DOWN != 0 { model.cursor.y = std.num.min(model.cursor.y + 1, 7) }
+}
+
+/// Opens the cell under the cursor, or sends a white cell there.
+priv fn Model.touch(mut model: Model, is_long: bool, viruses: Vec<Place>) {
+    let at = model.cursor
+    if model.now is .Waiting {
+        for place in viruses { model.has_virus[place.y.to_u64()][place.x.to_u64()] = true }
+        model.waves = 0
+        model.turn(.Playing)
+        model.open_one(at, 1)
+        return
+    }
+    if !(model.look(at) is .Hidden) { return }
+    if is_long && model.white_cells == 0 { return }
+    model.waves = 0
+    if is_long { model.white_cells -= 1 }
+    if !model.is_infected(at) {
+        model.open_one(at, if is_long { 0 } else { 9 })
+    } else if is_long {
+        model.has_virus[at.y.to_u64()][at.x.to_u64()] = false
+        model.set_look(at, .Eaten)
+        model.score += 5
+        model.go_on(9)
+    } else {
+        model.has_virus[at.y.to_u64()][at.x.to_u64()] = false
+        model.set_look(at, .Burst)
+        if model.drops == 0 {
+            model.turn(.Losing)
+            return
+        }
+        model.drops -= 1
+        model.go_on(9)
+    }
+    // The board is solved when only viruses are hidden.
+    for place in all_places() { if model.look(place) is .Hidden && !model.is_infected(place) { return } }
+    for place in all_places() {
+        if !(model.look(place) is .Hidden) { continue }
+        model.set_look(place, .Eaten)
+        model.has_virus[place.y.to_u64()][place.x.to_u64()] = false
+        model.score += 5
+        model.white_cells = std.num.max(model.white_cells - 1, 0)
+    }
+    model.score += 50 + 25 * model.white_cells
+    if model.board == 10 { model.score += 100 * model.drops }
+    model.turn(.Solved)
+}
+
+/// Opens one cell, which is the first wave, and all that follows from it.
+priv fn Model.open_one(mut model: Model, at: Place, most: i32) {
+    model.set_look(at, .Open)
+    model.waves += 1
+    model.score += std.num.min(1, most)
+    model.go_on(most)
+}
+
+/// Opens wave after wave: all that touches an open cell with the number 0. Without viruses that's
+/// true for every cell.
+priv fn Model.go_on(mut model: Model, most: i32) {
+    loop {
+        let wave: Vec<Place> = []
+        for place in all_places() {
+            if !(model.look(place) is .Hidden) { continue }
+            let is_next = false
+            for other in neighbors(place) {
+                if model.look(other) is .Open && model.number(other) == 0 { is_next = true }
+            }
+            if is_next { wave.push(place) }
+        }
+        if wave.is_empty() && model.virus_count() == 0 {
+            for place in all_places() { if model.look(place) is .Hidden { wave.push(place) } }
+        }
+        if wave.is_empty() { return }
+        model.waves += 1
+        for place in wave { model.set_look(place, .Open) }
+        model.score += wave.len().to_i32() * std.num.min(model.waves, most)
+    }
+}
+
+/// Compares everything a player can see.
+priv fn check_model(model: Model, game: Game, stage: kit.Stage) {
+    assert stage.score.to_i32() == model.score
+    assert game.spares.to_i32() == model.drops && game.white_cells.to_i32() == model.white_cells
+    assert game.board.to_i32() + 1 == model.board
+    assert game.cursor.to_i32() == model.cursor.y * 8 + model.cursor.x
+    assert game.wave_count.to_i32() == model.waves
+    match model.now {
+        .Waiting => assert game.phase is .Fresh
+        .Playing => assert game.phase is .Playing
+        .Solved => assert game.phase is .Cleared
+        .Losing => assert game.phase is .Ending && !stage.is_over()
+        .Lost => assert stage.outcome() is .Lost
+        .Won => assert stage.outcome() is .Won
+    }
+}
+
+/// Compares every cell and its number.
+priv fn check_model_cells(model: Model, game: Game) {
+    for place in all_places() {
+        let cell = (place.y * 8 + place.x).to_u64()
+        let bit = 1u64 << cell
+        let look = if game.open & bit != 0 { Look.Open } else if game.eaten & bit != 0 { Look.Eaten } else if game.burst & bit != 0 { Look.Burst } else { Look.Hidden }
+        assert look == model.look(place)
+        assert (game.viruses & bit != 0) == model.is_infected(place)
+        let number: Option<u32> = if look is .Open { .Some(model.number(place).to_u32()) } else { .None }
+        assert game.number(cell) == number
+        // A cell is never two things at once.
+        assert (game.open & game.eaten) | (game.open & game.burst) | (game.eaten & game.burst) == 0
+        assert (game.open | game.eaten | game.burst) & game.viruses == 0
+    }
+}

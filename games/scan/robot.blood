@@ -1,0 +1,44 @@
+/// A robot that solves one board after the other. It plays for tests and measurements.
+///
+/// It knows only what a player sees, and thinks the way `lay_board` does. It taps on the first board,
+/// uses the keys on the next one, and so on.
+namespace scan
+
+/// One move in this many steps.
+priv const ROBOT_PACE: u32 = 12
+
+/// What to do next.
+@derive(Copy)
+priv struct Move { cell: u64, is_long: bool }
+
+priv fn find_move(game: Game) -> Option<Move> {
+    if game.phase is .Fresh { return .Some(Move { cell: (game.board.to_u64() * 13 + 27) % CELL_COUNT, is_long: false }) }
+    if !(game.phase is .Playing) { return .None }
+    let sure = find_sure(game.open, game.eaten | game.burst, game.viruses, true)
+    if sure.infected != 0 && game.white_cells > 0 { return .Some(Move { cell: sure.infected.trailing_zeros(), is_long: true }) }
+    if sure.healthy != 0 { return .Some(Move { cell: sure.healthy.trailing_zeros(), is_long: false }) }
+    .None
+}
+
+priv fn taps(game: Game) -> bool { game.board % 2 == 0 }
+
+priv fn robot_tap(game: Game) -> Option<kit.Tap> {
+    if !taps(game) || game.age % ROBOT_PACE != 0 { return .None }
+    let .Some(next) = find_move(game) else { return .None }
+    let (x, y) = middle_of(next.cell)
+    .Some(kit.Tap { x, y, is_long: next.is_long })
+}
+
+/// The buttons to hold in the next step: one short press in every other step.
+priv fn robot_buttons(game: Game) -> u8 {
+    if taps(game) || game.age % 2 == 1 { return 0 }
+    let .Some(next) = find_move(game) else { return 0 }
+    let (column, row) = (next.cell % SIDE, next.cell / SIDE)
+    let (x, y) = (game.cursor % SIDE, game.cursor / SIDE)
+    if x < column { return kit.RIGHT }
+    if x > column { return kit.LEFT }
+    if y < row { return kit.DOWN }
+    if y > row { return kit.UP }
+    if game.age % ROBOT_PACE != 0 { return 0 }
+    if next.is_long { kit.EXTRA } else { kit.FIRE }
+}

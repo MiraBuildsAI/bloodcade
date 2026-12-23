@@ -1,0 +1,139 @@
+/// Where the viruses of a board hide. Every board can be solved by thinking, without a guess.
+///
+/// A set of cells is one number with a bit for each of the 64: the lowest bit is the top left cell,
+/// and row by row it goes on to the right.
+///
+/// `lay_board` hides the viruses by chance and then plays the board itself, knowing only what a player
+/// sees. When it gets stuck, it moves one of the viruses it couldn't find and starts over. After
+/// `MOST_MOVES` it takes one away each time instead, so it always ends. Only one board in some thousands
+/// gets that far.
+namespace scan
+
+/// How many cells a board is wide and high.
+pub const SIDE: u64 = 8
+pub const CELL_COUNT: u64 = 64
+
+/// How many viruses the boards of a game have, one after the other.
+priv const VIRUS_COUNTS: [u32; 10] = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+/// Whoever solves this many boards has won.
+pub const BOARD_COUNT: u32 = 10
+/// On this many boards it's enough to look at one number at a time.
+pub const EASY_BOARDS: u32 = 3
+/// How many viruses `lay_board` moves at most before it takes some away.
+priv const MOST_MOVES: u32 = 64
+
+priv const WITHOUT_FIRST_COLUMN: u64 = 0xfefe_fefe_fefe_fefe
+priv const WITHOUT_LAST_COLUMN: u64 = 0x7f7f_7f7f_7f7f_7f7f
+
+/// The set with only this cell.
+priv fn only(cell: u64) -> u64 { 1u64 << cell }
+
+/// All cells that touch one of these, at a side or a corner. A cell of the set itself is in it only
+/// when it touches another one.
+priv fn around(cells: u64) -> u64 {
+    let beside = (cells & WITHOUT_LAST_COLUMN) << 1 | (cells & WITHOUT_FIRST_COLUMN) >> 1
+    let row = cells | beside
+    beside | row << 8 | row >> 8
+}
+
+/// How many viruses this board has, counting boards from 0.
+pub fn virus_count(board: u32) -> u32 requires board < 10 { VIRUS_COUNTS[board.to_u64()] }
+
+/// Hides the viruses of a board. None is in the first cell or around it, so the first tap always opens
+/// an area. The same seed, board and first cell always give the same viruses.
+pub fn lay_board(seed: u32, board: u32, first: u64) -> u64 {
+    let random = std.rand.seeded(seed.to_u64() << 32 | board.to_u64() << 8 | first)
+    let allowed = ~(only(first) | around(only(first)))
+    let viruses: u64 = 0
+    for _ in 0..virus_count(board) { viruses |= pick(allowed & ~viruses, mut random) }
+    let moves: u32 = 0
+    loop {
+        let (left, open) = unfound(viruses, first, board >= EASY_BOARDS)
+        if left == 0 { return viruses }
+        // Best is one that the player can see a number of.
+        let near = left & around(open)
+        let moving = pick(if near != 0 { near } else { left }, mut random)
+        if moves < MOST_MOVES { viruses |= pick(allowed & ~viruses, mut random) }
+        viruses &= ~moving
+        moves += 1
+    }
+}
+
+/// One cell of the set, each equally likely.
+priv fn pick(cells: u64, mut random: std.rand.Rng) -> u64 {
+    let left = cells
+    for _ in 0..random.below(cells.popcount()) { left &= left - 1 }
+    left & (~left).wrapping_add(1)
+}
+
+/// The viruses that a player can't find by thinking who starts at `first`, or none when the board can
+/// be solved. The second answer is what is open by then.
+priv fn unfound(viruses: u64, first: u64, uses_pairs: bool) -> (u64, u64) {
+    let open = spread(only(first), viruses, 0)
+    let hidden = viruses
+    loop {
+        // Either end is enough: all viruses found, or all other cells open.
+        if hidden == 0 || ~(open | viruses) == 0 { return (0, open) }
+        let sure = find_sure(open, viruses & ~hidden, hidden, uses_pairs)
+        if sure.healthy | sure.infected == 0 { return (hidden, open) }
+        hidden &= ~sure.infected
+        open = spread(open | sure.healthy, hidden, viruses & ~hidden)
+    }
+}
+
+/// Opens everything around the open cells that touch no virus, again and again. What was `gone` stays
+/// as it is.
+priv fn spread(open: u64, viruses: u64, gone: u64) -> u64 {
+    let cells = open
+    loop {
+        let more = cells | around(cells & ~around(viruses)) & ~gone
+        if more == cells { return cells }
+        cells = more
+    }
+}
+
+/// Cells whose kind is certain.
+@derive(Copy, Eq, Show)
+priv struct Sure { healthy: u64, infected: u64 }
+
+/// What the numbers say for sure. `gone` are the cells of viruses that were found already, and
+/// `viruses` are the others. Only the numbers of open cells are looked at, as a player would.
+///
+/// First each number by itself: when it is 0, all hidden cells around it are healthy, and when it is as
+/// high as their count, all of them are infected. If that says nothing and `uses_pairs`, then two
+/// numbers together: when one is higher than the other by as much as it has cells of its own, those are
+/// all infected, and the other one's own cells are healthy.
+priv fn find_sure(open: u64, gone: u64, viruses: u64, uses_pairs: bool) -> Sure {
+    let sure = Sure { healthy: 0, infected: 0 }
+    let hidden = ~(open | gone)
+    // The open cells with something hidden around them.
+    let edge = open & around(hidden)
+    let left = edge
+    while left != 0 {
+        let cells = around(left & (~left).wrapping_add(1)) & hidden
+        left &= left - 1
+        let infected = cells & viruses
+        if infected == 0 { sure.healthy |= cells }
+        if infected == cells { sure.infected |= cells }
+    }
+    if sure.healthy | sure.infected != 0 || !uses_pairs { return sure }
+    let first = edge
+    while first != 0 {
+        let one = first & (~first).wrapping_add(1)
+        first &= first - 1
+        let cells = around(one) & hidden
+        let number = (cells & viruses).popcount()
+        // Further away than two cells nothing is shared.
+        let second = around(around(one)) & edge & ~one
+        while second != 0 {
+            let others = around(second & (~second).wrapping_add(1)) & hidden
+            second &= second - 1
+            let own = cells & ~others
+            if number == (others & viruses).popcount() + own.popcount() {
+                sure.infected |= own
+                sure.healthy |= others & ~cells
+            }
+        }
+    }
+    sure
+}

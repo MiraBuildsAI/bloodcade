@@ -1,0 +1,6 @@
+/// Scan: find the viruses hidden in a piece of tissue, and send white cells to eat them.
+Package {
+    name: "scan"
+    version: "0.1.1"
+    deps: [Dep { name: "kit", source: .Path { path: "../../kit" }, caps: [.Fs] }]
+}

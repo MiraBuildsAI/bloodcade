@@ -1,0 +1,113 @@
+/// Scan as the kit and the page use it: drawing, sounds and replays.
+namespace scan
+
+/// Lets the robot play for a while. Then a finger opens one cell after the other until the game is over.
+priv fn play_robot(seed: u32, steps: u64) -> kit.Round<Game> {
+    let round: kit.Round<Game> = kit.start_round(seed)
+    let random = std.rand.seeded(0)
+    for _ in 0..steps { if !round.stage().is_over() { round.step_robot(mut random) } }
+    for i in 0..20_000 {
+        if round.stage().is_over() { break }
+        let (x, y) = middle_of(i % CELL_COUNT)
+        round.step(0, 0, if i % 5 == 0 { .Some(kit.Tap { x, y, is_long: i % 25 == 0 }) } else { .None })
+    }
+    assert round.stage().is_over()
+    round
+}
+
+test "the same seed and input give the same game, and other seeds another one" {
+    let first = play_robot(5, 5000)
+    let second = play_robot(5, 5000)
+    assert first.hash() == second.hash()
+    assert first.hash() != play_robot(6, 5000).hash()
+}
+
+test "drawing never changes the game, and draws the same each time" {
+    let round: kit.Round<Game> = kit.start_round(9)
+    let random = std.rand.seeded(0)
+    let screen = kit.Screen.new()
+    let other = kit.Screen.new()
+    other.clear(kit.GOLD)
+    let steps: u32 = 0
+    while !round.stage().is_over() {
+        round.step_robot(mut random)
+        steps += 1
+        if steps % 3 != 0 { continue }
+        let before = round.hash()
+        // A finger anywhere, for any time.
+        let finger = kit.Finger { x: (steps * 7 % 160).to_i32() - 8, y: (steps * 5 % 208).to_i32() - 8, steps: steps % 40 }
+        let view = kit.View { best: 1234, is_calm: false, finger: .Some(finger) }
+        round.draw(view, mut screen)
+        assert round.hash() == before
+        round.draw(view, mut other)
+        assert screen.hash() == other.hash()
+        round.draw(kit.View { best: 0, is_calm: true }, mut other)
+        assert round.hash() == before
+    }
+    assert round.stage().outcome() is .Won
+}
+
+test "the replay of a game gives its score, with the keys and with a finger" {
+    for i in 0..10 {
+        let round = play_robot(i.to_u32(), i * 500)
+        let .Some(replay) = round.to_replay() else { fail NotFound {} }
+        assert count_taps(replay) > 0
+        assert kit.check_replay<Game>(kit.read_replay(replay.to_str())?)? == round.stage().score
+        assert round.stage().score > 0
+    }
+}
+
+/// When this fails, old replays no longer work. If that is meant, raise `About.version` and put the
+/// new text and numbers here.
+test "a replay from the first version still gives the same game" {
+    let text = "bloodcade.scan.1.00000065.1524.H4z7CnDpuenDpgfnDpozBnDpuvDnDpvsFnD58sFy3BKKKKKKKKKIIIIsBMLLLLIItBNLLLLLLLLJJJJ9CNLLIIIItBNJJtCNKKKKIIIIIINNKKKKKKKKdN_4B404EnD5rnCnD5z7CnDpxzBnDpgfnDpv7CnDp3vDnFwEnDgJvDwNnDgSnDwW_CgbnDwfnDgoUnDwsUnDgxUnDw1UvDg6UnDw-UnDgjVnDwnVnDgwoBnDw0oBnDg5oBnDw9oBnDgipBnDwmpBnDgrpBnDwvpB_Cg48BnDw88BnDgh9BnDwl9BnDgq9BnDwu9BnDgz9BnDw39BnDggxCnDwkxCnDgpxCnDwtxCnDgyxCnDw2xCnDg7xCnDw_xCnDgolDnDwslDnDgxlDnDw1lDnDg6lDnDw-lDnDgjmDnDwnmDnDgw5DvDw05DnDg55DnDw95DnDgi6DnDwm6DnDgr6DnDwv6DnDg4tEnDw8tEnDghuEnDwluEnDgquEnDwuuEnDgzuEnDw3uEnDggiFnDwkiFnDgpiFnDwtiFnDgyiF.gD7Nfr"
+    let replay = kit.read_replay(text)?
+    let round: kit.Round<Game> = kit.start_round(replay.seed)
+    let reader = kit.ReplayReader.new()
+    for _ in 0..replay.steps {
+        let held = reader.take_step(replay)
+        round.step(held, 0, reader.tap())
+    }
+    assert round.stage().is_over()
+    assert round.stage().score == 585 && count_taps(replay) == 82
+    assert round.hash() == 17_643_177_983_036_834_027
+}
+
+priv fn count_taps(replay: kit.Replay) -> u32 {
+    let reader = kit.ReplayReader.new()
+    let count: u32 = 0
+    for _ in 0..replay.steps {
+        let _ = reader.take_step(replay)
+        if reader.tap().is_some() { count += 1 }
+    }
+    count
+}
+
+test "the picture for the menu moves, and can be drawn at any time" {
+    let screen = kit.Screen.new()
+    draw_cover(0, mut screen)
+    let first = screen.hash()
+    draw_cover(20, mut screen)
+    assert screen.hash() != first
+    for i in 0..700 { draw_cover(i.to_u32() * 7, mut screen) }
+    draw_cover(std.u32.MAX, mut screen)
+    draw_cover(0, mut screen)
+    assert screen.hash() == first
+}
+
+test "every sound can be heard, is short, and never too loud" {
+    let sounds = game_sounds()
+    assert sounds.len() == (SOUND_NOTHING + 1).to_u64()
+    let music = kit.game_music<Game>()
+    sounds.push(music)
+    for i in 0..sounds.len() {
+        let tune: view kit.Tune = sounds[i]
+        let samples: Vec<f32> = Vec.filled(tune.sample_count(false), 0.0)
+        let player = kit.TunePlayer.new()
+        player.fill(tune, mut samples)
+        let loudest: f32 = 0.0
+        for sample in samples { loudest = std.num.max(loudest, sample.abs()) }
+        assert loudest > 0.02 && loudest <= 1.0
+        assert i + 1 == sounds.len() || samples.len() < (kit.SAMPLE_RATE * 2).to_u64()
+    }
+}

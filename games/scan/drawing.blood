@@ -1,0 +1,235 @@
+/// How Scan looks. Nothing here changes the game.
+namespace scan
+
+/// How long an opening cell flashes.
+priv const FLASH_STEPS: i32 = 9
+/// A finger has to stay this many steps before the ring around it shows. Most taps are shorter.
+priv const RING_STEPS: u32 = 5
+/// How long a white cell takes to get to its virus, and the drop shows what it feels.
+priv const COMING_STEPS: u32 = 9
+priv const MOOD_STEPS: u32 = 60
+
+/// The colors of the numbers from 1 on, which only help. Every number has its own shape.
+priv const NUMBER_COLORS: [u8; 8] = [kit.PEACH, kit.GOLD, kit.CORAL, kit.GREEN, kit.BLUE, kit.BONE, kit.BONE, kit.BONE]
+
+priv fn draw_game(game: Game, stage: kit.Stage, view: kit.View, mut screen: kit.Screen) {
+    screen.flow(if view.is_calm { 0 } else { game.age }, 0, BOARD_TOP, kit.WIDTH, kit.HEIGHT - BOARD_TOP)
+    game.draw_board(view.finger, view.is_calm, mut screen)
+    if view.finger is .Some(finger) { game.draw_finger(finger, mut screen) }
+    screen.rect(kit.INK, 0, 0, kit.WIDTH, kit.BAR_HEIGHT)
+    screen.score_line(SPARE, stage.score, view.best)
+    for i in 0..game.spares { screen.picture(SPARE, 57 + i.to_i32() * 7, 5) }
+    game.draw_strip(view.is_calm, mut screen)
+    if game.phase is .Cleared && game.time > game.wave_count * WAVE_STEPS {
+        screen.sign(if game.is_last_board() { "CURED" } else { "ALL HEALTHY" }, 72, 82)
+    }
+    if game.phase is .Ending && game.time > 40 { screen.sign("INFECTED", 72, 82) }
+}
+
+/// The strip below the board: the drop, what is left, and how to play.
+priv fn Game.draw_strip(game: Game, is_calm: bool, mut screen: kit.Screen) {
+    game.draw_hero(4, 168, is_calm, mut screen)
+    screen.picture(VIRUS_ICON, 26, 167)
+    screen.picture(WHITE_CELL_ICON, 60, 167)
+    let count = if game.phase is .Fresh { virus_count(game.board) } else { game.viruses.popcount().to_u32() }
+    screen.text("$count", 38, 168, kit.BONE)
+    screen.text("${game.white_cells}", 72, 168, if game.white_cells == 0 { kit.CORAL } else { kit.BONE })
+    let number = "${game.board + 1}/$BOARD_COUNT"
+    let left = kit.WIDTH - 4 - kit.text_width(number)
+    screen.picture(BOARD_ICON, left - 12, 167)
+    screen.text(number, left, 168, kit.PEACH)
+    if game.wave_count > 3 && game.chain_time < game.wave_count * WAVE_STEPS + 40 {
+        let shown = std.num.min(game.chain_time / WAVE_STEPS + 1, game.wave_count)
+        screen.text("CHAIN OF $shown", 26, 181, kit.GOLD)
+    } else if game.phase is .Fresh {
+        screen.text("OPEN ANY CELL", 26, 181, kit.CORAL)
+    } else if game.board == 0 && game.phase is .Playing {
+        screen.text(if game.has_cursor { "SPACE OPENS, C EATS" } else { "TAP OPENS, HOLD EATS" }, 26, 181, kit.CORAL)
+    }
+}
+
+priv fn Game.draw_hero(game: Game, x: i32, y: i32, is_calm: bool, mut screen: kit.Screen) {
+    let mood = if game.phase is .Ending { Mood.Dazed } else if game.mood_time < MOOD_STEPS { game.mood } else { Mood.Calm }
+    let hop: i32 = if mood is .Happy && !is_calm { (game.mood_time / 5 % 2).to_i32() * 2 } else { 0 }
+    let top = y - hop
+    screen.picture(HERO, x, top)
+    // It looks at the cell that was touched last.
+    let (to_x, _) = middle_of(game.cursor)
+    let side: i32 = if to_x > 90 { 1 } else { 0 }
+    for eye in [x + 3, x + 8] {
+        match mood {
+            .Calm => {
+                if game.age % 220 < 6 { screen.rect(kit.MAROON, eye, top + 10, 3, 1) }
+                else {
+                    screen.rect(kit.BONE, eye, top + 8, 3, 3)
+                    screen.rect(kit.INK, eye + side, top + 8, 2, 2)
+                }
+            }
+            .Happy => {
+                screen.rect(kit.INK, eye, top + 9, 3, 1)
+                screen.dot(kit.INK, eye + 1, top + 8)
+            }
+            .Puzzled => {
+                screen.rect(kit.BONE, eye, top + 8, 3, 3)
+                screen.dot(kit.INK, eye + 1, top + 9)
+            }
+            .Dazed => {
+                screen.dot(kit.INK, eye, top + 8)
+                screen.dot(kit.INK, eye + 2, top + 8)
+                screen.dot(kit.INK, eye + 1, top + 9)
+                screen.dot(kit.INK, eye, top + 10)
+                screen.dot(kit.INK, eye + 2, top + 10)
+            }
+        }
+    }
+    if mood is .Happy { screen.rect(kit.INK, x + 6, top + 12, 2, 2) } else { screen.rect(kit.INK, x + 6, top + 13, 2, 1) }
+    if mood is .Puzzled { screen.text("?", x + 13, top - 2, kit.GOLD) }
+}
+
+priv fn Game.draw_board(game: Game, finger: Option<kit.Finger>, is_calm: bool, mut screen: kit.Screen) {
+    let touched: Option<u64> = if finger is .Some(place) { cell_at(place.x, place.y) } else { .None }
+    // A finger on a number shows which cells it means.
+    let meant = if touched is .Some(cell) && game.open & only(cell) != 0 { around(only(cell)) } else { 0 }
+    for cell in 0..CELL_COUNT {
+        let (x, y) = middle_of(cell)
+        game.draw_cell(cell, x, y, touched == .Some(cell), meant & only(cell) != 0, is_calm, mut screen)
+    }
+    if game.has_cursor && game.phase is .Fresh | .Playing {
+        let (x, y) = middle_of(game.cursor)
+        draw_corners(x, y, if is_calm || game.age / 16 % 2 == 0 { 9 } else { 8 }, mut screen)
+    }
+}
+
+/// One cell around its middle.
+priv fn Game.draw_cell(game: Game, cell: u64, x: i32, y: i32, is_touched: bool, is_meant: bool, is_calm: bool, mut screen: kit.Screen) {
+    let bit = only(cell)
+    if game.eaten & bit != 0 {
+        let is_new = game.cursor == cell && game.chain_time < COMING_STEPS && !(game.phase is .Cleared)
+        let above: i32 = if is_new { (COMING_STEPS - game.chain_time).to_i32() * 2 } else { 0 }
+        if is_new { screen.picture(VIRUS, x - 6, y - 6) }
+        screen.picture(WHITE_CELL, x - 7, y - 6 - above)
+        return
+    }
+    if game.burst & bit != 0 {
+        draw_dead_virus(x, y, mut screen)
+        return
+    }
+    let time = if game.waves[cell] == 0 { 1000 } else { game.chain_time.to_i32() - (game.waves[cell] - 1).to_i32() * WAVE_STEPS.to_i32() }
+    if game.open & bit == 0 || time < 0 {
+        // At the end the viruses that were left come out, one row after the other.
+        if game.phase is .Ending && game.viruses & bit != 0 && game.time.to_u64() > 12 + cell / SIDE * 4 {
+            screen.picture(VIRUS, x - 6, y - 6 + (if is_calm { 0 } else { (game.time.to_u64() / 8 + cell).to_i32() % 2 }))
+            return
+        }
+        screen.picture(CELLS[(cell * 5 + cell / SIDE) % CELLS.len()], x - 8, y - 8)
+        if is_meant || is_touched { draw_outline(if is_touched { kit.BONE } else { kit.CORAL }, x, y, mut screen) }
+        return
+    }
+    if time < FLASH_STEPS {
+        let color = if time < 3 { kit.BONE } else if time < 6 { kit.PEACH } else { kit.RED }
+        if time < 3 { screen.shape(BLANK, x - 8, y - 8, color) }
+        else { screen.rect(color, x - 8 + time, y - 8 + time, 16 - time * 2, 16 - time * 2) }
+        return
+    }
+    draw_hollow(x, y, mut screen)
+    let number = around(bit) & game.viruses
+    if number == 0 { return }
+    let count = number.popcount()
+    // A number jumps when it has just gone down.
+    let is_changed = (game.eaten | game.burst) & only(game.cursor) & around(bit) != 0 && game.chain_time < 14
+    let color = if is_changed { kit.BONE } else { NUMBER_COLORS[count - 1] }
+    let text = "$count"
+    screen.text(text, x - kit.text_width(text) / 2, y - 3 - (if is_changed && !is_calm { 1 } else { 0 }), color)
+}
+
+/// An open cell: only its edge is left.
+priv fn draw_hollow(x: i32, y: i32, mut screen: kit.Screen) {
+    screen.rect(kit.INK, x - 7, y - 7, 14, 14)
+    for side in [-8i32, 7] {
+        screen.rect(kit.DUSK, x + side, y - 5, 1, 10)
+        screen.rect(kit.DUSK, x - 5, y + side, 10, 1)
+    }
+}
+
+/// A light edge around a cell.
+priv fn draw_outline(color: u8, x: i32, y: i32, mut screen: kit.Screen) {
+    for side in [-8i32, 7] {
+        screen.rect(color, x + side, y - 5, 1, 10)
+        screen.rect(color, x - 5, y + side, 10, 1)
+    }
+    for (dx, dy) in [(-7i32, -7i32), (-7, 5), (5, -7), (5, 5)] { screen.rect(color, x + dx, y + dy, 2, 2) }
+}
+
+priv fn draw_dead_virus(x: i32, y: i32, mut screen: kit.Screen) {
+    draw_hollow(x, y, mut screen)
+    screen.shape(VIRUS, x - 6, y - 6, kit.MAROON)
+    for eye in [x - 4, x + 2] {
+        screen.dot(kit.INK, eye, y - 2)
+        screen.dot(kit.INK, eye + 2, y - 2)
+        screen.dot(kit.INK, eye + 1, y - 1)
+        screen.dot(kit.INK, eye, y)
+        screen.dot(kit.INK, eye + 2, y)
+    }
+}
+
+/// The cursor for the keys: four corners.
+priv fn draw_corners(x: i32, y: i32, reach: i32, mut screen: kit.Screen) {
+    for side in [-1i32, 1] {
+        for along in [-1i32, 1] {
+            let (corner_x, corner_y) = (x + side * reach, y + along * reach)
+            screen.rect(kit.GOLD, if side < 0 { corner_x } else { corner_x - 5 }, if along < 0 { corner_y } else { corner_y - 2 }, 5, 2)
+            screen.rect(kit.GOLD, if side < 0 { corner_x } else { corner_x - 2 }, if along < 0 { corner_y } else { corner_y - 5 }, 2, 5)
+        }
+    }
+}
+
+/// Twelve places on a circle, clockwise from the top. It is wide enough to be seen around a finger.
+priv const RING: [(i32, i32); 12] = [
+    (0, -20), (10, -17), (17, -10), (20, 0), (17, 10), (10, 17), (0, 20), (-10, 17), (-17, 10), (-20, 0), (-17, -10), (-10, -17)
+]
+
+/// While a finger stays on a hidden cell, a ring around it fills. When it is full, a white cell comes.
+priv fn Game.draw_finger(game: Game, finger: kit.Finger, mut screen: kit.Screen) {
+    let .Some(cell) = cell_at(finger.x, finger.y) else { return }
+    let is_hidden = (game.open | game.eaten | game.burst) & only(cell) == 0
+    if !is_hidden || !(game.phase is .Playing) || finger.steps < RING_STEPS { return }
+    let (x, y) = middle_of(cell)
+    let full = (finger.steps - RING_STEPS + 1).to_u64() * RING.len() / (kit.LONG_STEPS - RING_STEPS).to_u64()
+    for i in 0..RING.len() {
+        let (dx, dy) = RING[i]
+        let is_full = i < full
+        let size = if is_full { 4 } else { 2 }
+        screen.rect(kit.INK, x + dx - size / 2 - 1, y + dy - size / 2 - 1, size + 2, size + 2)
+        screen.rect(if is_full { kit.BONE } else { kit.CORAL }, x + dx - size / 2, y + dy - size / 2, size, size)
+    }
+}
+
+// The menu's picture is a small game: an area opens, and white cells eat three viruses.
+priv const COVER_STEPS: u32 = 330
+priv const COVER_VIRUSES: u64 = 1 << 4 | 1 << 20 | 1 << 36 | 1 << 47 | 1 << 33
+priv const COVER_MOVES: [(u32, u64, bool); 4] = [(16, 10, false), (96, 4, true), (150, 20, true), (236, 36, true)]
+
+priv fn draw_cover(tick: u32, mut screen: kit.Screen) {
+    let time = tick % COVER_STEPS
+    let game = new_game(1)
+    let stage = kit.Stage.new(1)
+    game.phase = .Playing
+    game.viruses = COVER_VIRUSES
+    game.board = 1
+    for (at, cell, is_long) in COVER_MOVES {
+        if time < at { break }
+        game.cursor = cell
+        touch_cell(mut game, cell, is_long, mut stage)
+        game.chain_time = time - at
+    }
+    game.phase = .Playing
+    screen.clear(kit.INK)
+    screen.flow(tick, 0, 0, kit.WIDTH, 96)
+    screen.shift(0, 3 - BOARD_TOP)
+    // The rows further down don't fit.
+    for cell in 0..SIDE * 6 {
+        let (x, y) = middle_of(cell)
+        game.draw_cell(cell, x, y, false, false, false, mut screen)
+    }
+    screen.shift(0, 0)
+}

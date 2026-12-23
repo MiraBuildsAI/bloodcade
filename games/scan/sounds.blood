@@ -1,0 +1,80 @@
+/// Every sound in Scan, as text. See `kit/tune.blood` for how to read it.
+namespace scan
+
+priv fn game_sounds() -> Vec<kit.Tune> {
+    [
+        WAVES[0].clone()
+        WAVES[1].clone()
+        WAVES[2].clone()
+        WAVES[3].clone()
+        WAVES[4].clone()
+        WAVES[5].clone()
+        WAVES[6].clone()
+        WAVES[7].clone()
+        EAT.clone()
+        WASTED.clone()
+        BURST.clone()
+        CLEARED.clone()
+        END.clone()
+        MOVE.clone()
+        NOTHING.clone()
+    ]
+}
+
+/// Each wave of a chain sounds one step higher than the one before.
+priv const WAVES: [kit.Tune; 8] = [
+    wave("e4 b4")
+    wave("f#4 c#5")
+    wave("g#4 d#5")
+    wave("b4 f#5")
+    wave("c#5 g#5")
+    wave("e5 b5")
+    wave("f#5 c#6")
+    wave("g#5 d#6")
+]
+
+priv fn wave(notes: str) -> kit.Tune { kit.tune(34, [kit.part(.Flute, 44, notes), kit.part(.Square, 9, notes)]) }
+
+/// Gulp.
+priv const EAT: kit.Tune = kit.tune(44, [
+    kit.sliding_part(.Reed, 34, 7, "g#4 e4 b4 -")
+    kit.sliding_part(.Flute, 60, -7, "e3 b3 e3 -")
+])
+priv const WASTED: kit.Tune = kit.tune(70, [kit.sliding_part(.Reed, 28, -3, "c#5 a4 f#4 -")])
+priv const BURST: kit.Tune = kit.tune(60, [
+    kit.sliding_part(.Square, 38, -9, "g4 e4 c#4 a3 - -")
+    kit.part(.Noise, 42, "c5 c4 c4 c3 - .")
+])
+priv const CLEARED: kit.Tune = kit.tune(90, [
+    kit.part(.Square, 22, "e5 g#5 b5 . g#5 b5 e6 - - -")
+    kit.part(.Flute, 44, "e3 - b3 - e3 - e4 - - -")
+])
+priv const END: kit.Tune = kit.tune(120, [
+    kit.sliding_part(.Square, 40, -4, "e4 - c#4 - a3 - g#3 - - -")
+    kit.part(.Flute, 44, "a2 - . . f#2 - e2 - - -")
+    kit.part(.Noise, 30, "c4 c3 . . . . . . . .")
+])
+priv const MOVE: kit.Tune = kit.tune(18, [kit.part(.Flute, 24, "b4")])
+priv const NOTHING: kit.Tune = kit.tune(50, [kit.part(.Square, 18, "e3 d#3")])
+
+/// A quiet, thoughtful tune with long notes, over a slow bass and a ticking clock.
+priv const MUSIC: kit.Tune = kit.tune(190, [
+    kit.part(.Reed, 11, """
+        e4 - g#4 - | b4 - - - | a4 - f#4 - | g#4 - . . |
+        c#4 - e4 - | g#4 - - - | f#4 - e4 - | d#4 - . . |
+        a4 - c#5 - | e5 - - d#5 | c#5 - a4 - | b4 - . . |
+        g#4 - f#4 - | e4 - - - | f#4 - d#4 - | e4 - . .
+        """)
+    kit.part(.Flute, 36, """
+        e2 - . b2 | - . e3 . | f#2 - . c#3 | - . b2 . |
+        c#2 - . g#2 | - . c#3 . | a2 - . e3 | b2 . . . |
+        a2 - . e3 | - . a2 . | f#2 - . c#3 | g#2 - . . |
+        c#3 - . g#2 | - . c#3 . | b2 - . f#2 | e2 - . .
+        """)
+    kit.part(.Noise, 4, """
+        c8 . c7 . | c8 . c7 . | c8 . c7 . | c8 . c7 . |
+        c8 . c7 . | c8 . c7 . | c8 . c7 . | c8 . c7 . |
+        c8 . c7 . | c8 . c7 . | c8 . c7 . | c8 . c7 . |
+        c8 . c7 . | c8 . c7 . | c8 . c7 . | c8 . . .
+        """)
+])

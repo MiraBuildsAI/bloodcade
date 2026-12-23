@@ -1,0 +1,391 @@
+/// The rules of Scan.
+///
+/// A board is a piece of tissue with 64 cells, and some of them hide a virus. The player opens the
+/// healthy ones. An open cell shows how many viruses touch it. The first cell of a board is always
+/// healthy and opens an area. Whoever opens a virus loses a drop, and the game goes on without that
+/// virus. Whoever solves all ten boards has won.
+///
+/// Our own twist: a virus isn't only marked. The player sends a white cell, and it eats the virus. So
+/// the numbers around it go down, and a number that reaches 0 opens everything around it. That can
+/// bring other numbers of 0 to light, and so on. The cells of such a chain open in waves, and each wave
+/// is worth a point more for each cell than the one before. So it matters in which order the viruses
+/// go. The first cell of a board is luck, so all that opens with it is worth one point each. A white cell that finds no virus is lost, and there are only two more of them than viruses.
+///
+/// `boards.blood` hides the viruses so that nobody ever has to guess.
+namespace scan
+
+/// How big a cell is on the screen, and where the first one starts. At 18 pixels a cell is 42 to 48
+/// pixels wide on a phone, about as much as a fingertip needs, and eight of them fill the screen.
+pub const CELL_SIZE: i32 = 18
+pub const BOARD_TOP: i32 = 18
+
+/// How many more white cells than viruses come with a board.
+pub const SPARE_WHITE_CELLS: u32 = 2
+pub const VIRUS_POINTS: u32 = 5
+/// A cell is worth as many points as its wave in the chain, up to this.
+pub const BEST_WAVE: u32 = 9
+pub const BOARD_POINTS: u32 = 50
+/// For each white cell more than the viruses needed.
+pub const WHITE_CELL_POINTS: u32 = 25
+/// For each drop that is left after the last board.
+pub const SPARE_POINTS: u32 = 100
+
+/// How many drops can wait for their turn, and how many do at the start. Every third board brings one.
+pub const MOST_SPARES: u32 = 3
+priv const FIRST_SPARES: u32 = 2
+pub const BOARDS_PER_DROP: u32 = 3
+
+/// How many steps later each wave of a chain shows.
+pub const WAVE_STEPS: u32 = 5
+/// A solved board stays this long after its last wave. A tap goes on sooner.
+priv const CLEARED_STEPS: u32 = 170
+priv const SHORTEST_CLEARED_STEPS: u32 = 45
+priv const ENDING_STEPS: u32 = 110
+
+/// While a direction is held, the cursor moves on after this many steps, and then again and again.
+priv const FIRST_REPEAT: u32 = 16
+priv const NEXT_REPEAT: u32 = 6
+
+/// The places of the sounds in `Game.sounds`. The first eight are for the waves of a chain.
+priv const SOUND_WAVE: u32 = 0
+priv const WAVE_SOUNDS: u32 = 8
+priv const SOUND_EAT: u32 = 8
+priv const SOUND_WASTED: u32 = 9
+priv const SOUND_BURST: u32 = 10
+priv const SOUND_CLEARED: u32 = 11
+priv const SOUND_END: u32 = 12
+priv const SOUND_MOVE: u32 = 13
+priv const SOUND_NOTHING: u32 = 14
+
+@derive(Copy, Eq, Show)
+pub enum Phase {
+    /// The board is there, but its viruses aren't: they hide once the first cell is known.
+    Fresh
+    Playing
+    /// All viruses are gone, and the next board gets ready.
+    Cleared
+    Ending
+}
+
+/// How the drop feels about what happened last.
+@derive(Copy, Eq, Show)
+pub enum Mood { Calm, Happy, Puzzled, Dazed }
+
+pub struct Game {
+    priv seed: u32
+    /// Boards solved so far.
+    priv board: u32
+    priv phase: Phase
+    /// Steps since the phase began.
+    priv time: u32
+    priv spares: u32
+
+    // Sets of cells, see `boards.blood`.
+    /// The viruses that are still there.
+    priv viruses: u64
+    priv open: u64
+    priv eaten: u64
+    /// Viruses that the player opened.
+    priv burst: u64
+    priv white_cells: u32
+
+    /// Where the drop is, for the keys. A tap takes it along.
+    priv cursor: u64
+    /// Whether the keys were used last, so that the cursor has to be seen.
+    priv has_cursor: bool
+    priv held_for: u32
+
+    /// In which wave of the last chain each cell opened, counting from 1, or 0.
+    priv waves: [u8; 64]
+    priv wave_count: u32
+    /// Steps since that chain began.
+    priv chain_time: u32
+
+    priv mood: Mood
+    priv mood_time: u32
+    /// Steps since the start, for things that move by themselves.
+    priv age: u32
+}
+
+pub fn new_game(seed: u32) -> Game {
+    Game {
+        seed
+        board: 0
+        phase: .Fresh
+        time: 0
+        spares: FIRST_SPARES
+        viruses: 0
+        open: 0
+        eaten: 0
+        burst: 0
+        white_cells: virus_count(0) + SPARE_WHITE_CELLS
+        cursor: 27
+        has_cursor: false
+        held_for: 0
+        waves: [0; 64]
+        wave_count: 0
+        chain_time: 0
+        mood: .Calm
+        mood_time: 0
+        age: 0
+    }
+}
+
+/// Boards solved so far.
+pub fn Game.board(game: Game) -> u32 { game.board }
+
+pub fn Game.phase(game: Game) -> Phase { game.phase }
+
+/// Whether solving this board ends the game.
+pub fn Game.is_last_board(game: Game) -> bool { game.board + 1 == BOARD_COUNT }
+
+/// The number a player sees in an open cell: how many viruses that are still there touch it. `.None` for
+/// any other cell.
+pub fn Game.number(game: Game, cell: u64) -> Option<u32> {
+    if game.open & only(cell) == 0 { return .None }
+    .Some((around(only(cell)) & game.viruses).popcount().to_u32())
+}
+
+/// Moves on by one step.
+pub fn Game.advance(mut game: Game, input: kit.Input, mut stage: kit.Stage) {
+    game.age += 1
+    game.time += 1
+    game.mood_time += 1
+    game.advance_chain(mut stage)
+    match game.phase {
+        .Fresh | .Playing => {}
+        .Cleared => {
+            let is_told = input.tap.is_some() || input.is_pressed(kit.FIRE)
+            let least = game.wave_count * WAVE_STEPS + SHORTEST_CLEARED_STEPS
+            if (!is_told || game.time <= least) && game.time <= least + CLEARED_STEPS { return }
+            if game.is_last_board() { stage.finish(true) } else { game.next_board() }
+            return
+        }
+        .Ending => {
+            if game.time >= ENDING_STEPS { stage.finish(false) }
+            return
+        }
+    }
+    game.move_cursor(input, mut stage)
+    if input.tap is .Some(tap) {
+        let .Some(cell) = cell_at(tap.x, tap.y) else { return }
+        game.cursor = cell
+        game.has_cursor = false
+        touch_cell(mut game, cell, tap.is_long, mut stage)
+    } else if input.is_pressed(kit.FIRE | kit.EXTRA) {
+        game.has_cursor = true
+        let cell = game.cursor
+        touch_cell(mut game, cell, input.is_pressed(kit.EXTRA), mut stage)
+    }
+}
+
+/// Lets the waves of the last chain be heard one after the other.
+priv fn Game.advance_chain(mut game: Game, mut stage: kit.Stage) {
+    game.chain_time += 1
+    let wave = game.chain_time / WAVE_STEPS
+    if game.chain_time % WAVE_STEPS == 0 && wave < game.wave_count {
+        stage.play(SOUND_WAVE + std.num.min(wave, WAVE_SOUNDS - 1))
+    }
+}
+
+/// The cell at a place on the screen.
+pub fn cell_at(x: i32, y: i32) -> Option<u64> {
+    let (column, row) = (x / CELL_SIZE, (y - BOARD_TOP) / CELL_SIZE)
+    let side = SIDE.to_i32()
+    if x < 0 || y < BOARD_TOP || column >= side || row >= side { return .None }
+    .Some((row * side + column).to_u64())
+}
+
+/// The middle of a cell on the screen.
+pub fn middle_of(cell: u64) -> (i32, i32) {
+    let half = CELL_SIZE / 2
+    ((cell % SIDE).to_i32() * CELL_SIZE + half, BOARD_TOP + (cell / SIDE).to_i32() * CELL_SIZE + half)
+}
+
+/// The keys move the cursor by one cell, and go on when they are held. It stops at the edge.
+priv fn Game.move_cursor(mut game: Game, input: kit.Input, mut stage: kit.Stage) {
+    let direction = input.held & kit.DIRECTIONS
+    if direction == 0 || input.pressed & kit.DIRECTIONS != 0 { game.held_for = 0 }
+    if direction == 0 { return }
+    game.held_for += 1
+    let is_repeat = game.held_for > FIRST_REPEAT && (game.held_for - FIRST_REPEAT - 1) % NEXT_REPEAT == 0
+    if game.held_for != 1 && !is_repeat { return }
+    let to = if input.pressed & kit.DIRECTIONS != 0 { input.pressed } else { direction }
+    let (column, row) = (game.cursor % SIDE, game.cursor / SIDE)
+    game.has_cursor = true
+    let before = game.cursor
+    // Opposite directions held together go nowhere.
+    match to & (kit.LEFT | kit.RIGHT) {
+        kit.LEFT if column > 0 => game.cursor -= 1
+        kit.RIGHT if column + 1 < SIDE => game.cursor += 1
+        _ => {}
+    }
+    match to & (kit.UP | kit.DOWN) {
+        kit.UP if row > 0 => game.cursor -= SIDE
+        kit.DOWN if row + 1 < SIDE => game.cursor += SIDE
+        _ => {}
+    }
+    if game.cursor != before { stage.play(SOUND_MOVE) }
+}
+
+/// Opens a cell, or sends a white cell to it.
+priv fn touch_cell(mut game: Game, cell: u64, is_long: bool, mut stage: kit.Stage) {
+    if game.phase is .Fresh {
+        // There is nothing to eat yet, so either way the first cell opens.
+        game.viruses = lay_board(game.seed, game.board, cell)
+        game.phase = .Playing
+        game.time = 0
+        game.begin_chain()
+        let before = stage.score
+        game.open_chain(only(cell), 1, mut stage)
+        show_points(stage.score - before, cell, mut stage)
+        return
+    }
+    if (game.open | game.eaten | game.burst) & only(cell) != 0 { return }
+    if is_long && game.white_cells == 0 {
+        game.feel(.Puzzled)
+        stage.play(SOUND_NOTHING)
+        return
+    }
+    let is_virus = game.viruses & only(cell) != 0
+    let before = stage.score
+    game.begin_chain()
+    if is_long { game.white_cells -= 1 }
+    if is_virus && is_long { game.eat(cell, mut stage) }
+    else if is_virus { game.catch_virus(cell, mut stage) }
+    else {
+        if is_long {
+            game.feel(.Puzzled)
+            stage.play(SOUND_WASTED)
+        }
+        // Whoever lets a white cell do the work gets no points for it.
+        game.open_chain(only(cell), if is_long { 0 } else { BEST_WAVE }, mut stage)
+    }
+    show_points(stage.score - before, cell, mut stage)
+    if game.phase is .Playing { game.finish_board(mut stage) }
+}
+
+priv fn show_points(points: u32, cell: u64, mut stage: kit.Stage) {
+    let (x, y) = middle_of(cell)
+    if points > 0 { stage.show_points(points, x, y - 10) }
+}
+
+priv fn Game.feel(mut game: Game, mood: Mood) {
+    game.mood = mood
+    game.mood_time = 0
+}
+
+/// A white cell eats a virus. The numbers around it go down.
+priv fn Game.eat(mut game: Game, cell: u64, mut stage: kit.Stage) {
+    let (x, y) = middle_of(cell)
+    game.viruses &= ~only(cell)
+    game.eaten |= only(cell)
+    game.feel(.Happy)
+    stage.score += VIRUS_POINTS
+    stage.burst(x, y, kit.BONE, 10)
+    stage.play(SOUND_EAT)
+    game.open_chain(game.next_wave(), BEST_WAVE, mut stage)
+}
+
+/// The drop catches a virus, because the player opened it.
+priv fn Game.catch_virus(mut game: Game, cell: u64, mut stage: kit.Stage) {
+    let (x, y) = middle_of(cell)
+    game.viruses &= ~only(cell)
+    game.burst |= only(cell)
+    game.feel(.Dazed)
+    stage.shake(18)
+    stage.burst(x, y, kit.GREEN, 24)
+    if game.spares == 0 {
+        game.phase = .Ending
+        game.time = 0
+        stage.play(SOUND_END)
+        return
+    }
+    game.spares -= 1
+    stage.play(SOUND_BURST)
+    game.open_chain(game.next_wave(), BEST_WAVE, mut stage)
+}
+
+priv fn Game.begin_chain(mut game: Game) {
+    game.waves = [0; 64]
+    game.wave_count = 0
+    game.chain_time = 0
+}
+
+/// Opens these cells as the first wave, and then wave by wave everything around open cells that touch
+/// no virus any more. A cell is worth `most` points at most.
+priv fn Game.open_chain(mut game: Game, first: u64, most: u32, mut stage: kit.Stage) {
+    let wave = first
+    while wave != 0 {
+        game.open_wave(wave)
+        stage.score += wave.popcount().to_u32() * std.num.min(game.wave_count, most)
+        wave = game.next_wave()
+    }
+    if game.wave_count > 0 { stage.play(SOUND_WAVE) }
+}
+
+/// The hidden cells around open ones that touch no virus. None of them can be a virus. When all viruses
+/// are gone, the rest is healthy too, even behind a wall of white cells.
+priv fn Game.next_wave(game: Game) -> u64 {
+    let hidden = ~(game.open | game.eaten | game.burst)
+    let wave = around(game.open & ~around(game.viruses)) & hidden
+    if wave == 0 && game.viruses == 0 { hidden } else { wave }
+}
+
+priv fn Game.open_wave(mut game: Game, cells: u64) {
+    game.wave_count += 1
+    game.open |= cells
+    let left = cells
+    while left != 0 {
+        game.waves[left.trailing_zeros()] = game.wave_count.to_u8()
+        left &= left - 1
+    }
+}
+
+/// Sees whether the board is solved. When all healthy cells are open, white cells eat the rest by
+/// themselves.
+priv fn Game.finish_board(mut game: Game, mut stage: kit.Stage) {
+    if ~(game.open | game.eaten | game.burst | game.viruses) != 0 { return }
+    let count = game.viruses.popcount().to_u32()
+    stage.score += count * VIRUS_POINTS
+    game.white_cells -= std.num.min(game.white_cells, count)
+    game.eaten |= game.viruses
+    game.viruses = 0
+    let bonus = BOARD_POINTS + game.white_cells * WHITE_CELL_POINTS
+    if game.is_last_board() { bonus += game.spares * SPARE_POINTS }
+    stage.score += bonus
+    stage.show_points(bonus, 72, 66)
+    stage.play(SOUND_CLEARED)
+    game.feel(.Happy)
+    game.phase = .Cleared
+    game.time = 0
+}
+
+priv fn Game.next_board(mut game: Game) {
+    game.board += 1
+    if game.board % BOARDS_PER_DROP == 0 && game.spares < MOST_SPARES { game.spares += 1 }
+    game.phase = .Fresh
+    game.time = 0
+    game.open = 0
+    game.eaten = 0
+    game.burst = 0
+    game.white_cells = virus_count(game.board) + SPARE_WHITE_CELLS
+    game.begin_chain()
+}
+
+/// Adds everything that decides what happens next.
+priv fn add_state(game: Game, mut hash: kit.Hash) {
+    hash.add(game.seed.to_u64() << 32 | game.board.to_u64())
+    hash.add(match game.phase { .Fresh => 0, .Playing => 1, .Cleared => 2, .Ending => 3 })
+    hash.add(game.time.to_u64() << 32 | game.spares.to_u64())
+    hash.add(game.viruses)
+    hash.add(game.open)
+    hash.add(game.eaten)
+    hash.add(game.burst)
+    hash.add(game.white_cells.to_u64() << 32 | game.cursor)
+    hash.add((if game.has_cursor { 1u64 } else { 0 }) << 32 | game.held_for.to_u64())
+    hash.add_bytes(game.waves)
+    hash.add(game.wave_count.to_u64() << 32 | game.chain_time.to_u64())
+    hash.add(match game.mood { .Calm => 0, .Happy => 1, .Puzzled => 2, .Dazed => 3 })
+    hash.add(game.mood_time.to_u64() << 32 | game.age.to_u64())
+}
