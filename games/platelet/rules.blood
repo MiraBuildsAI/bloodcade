@@ -388,7 +388,7 @@ priv fn Game.touch_platelet(mut game: Game, i: u64, mut stage: kit.Stage) {
 /// Moves a drop for one step, less than a pixel at a time.
 priv fn Game.fly(mut game: Game, i: u64, mut stage: kit.Stage) {
     let speed = game.speed()
-    let parts = speed / PIXEL + 1
+    let parts = parts_of(speed)
     for part in 0..parts {
         let drop = game.drops[i]
         if !(drop.flight is .Flying) { return }
@@ -421,6 +421,9 @@ priv fn Game.fly(mut game: Game, i: u64, mut stage: kit.Stage) {
     }
     if game.drops[i].y - HALF >= BOTTOM * PIXEL { game.drops[i].flight = .Gone }
 }
+
+/// How many parts a step has at this speed, so that each is less than a pixel.
+priv fn parts_of(speed: i32) -> i32 { speed / PIXEL + 1 }
 
 /// Cuts a way into parts that differ by one at most, and gives one of them.
 priv fn part_of(way: i32, part: i32, parts: i32) -> i32 { way * (part + 1) / parts - way * part / parts }

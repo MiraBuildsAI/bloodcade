@@ -285,4 +285,17 @@ priv fn check_model_cells(model: Model, game: Game) {
         }
         assert game.taken[y] == bits
     }
+    // The threads between cells go both ways, and never to another shape.
+    for y in 0..ROWS {
+        for x in 0..COLUMNS {
+            let cell = y * COLUMNS + x
+            let links = game.links[cell]
+            if game.cells[cell] == 0 { assert links == 0 }
+            if links & kit.LEFT != 0 { assert x > 0 && game.cells[cell - 1] == game.cells[cell] }
+            // Only the shape that ends the game sticks out at the top.
+            if links & kit.UP != 0 && !(y == 0 && game.phase is .Ending) { assert y > 0 && game.cells[cell - COLUMNS] == game.cells[cell] }
+            if x > 0 { assert (links & kit.LEFT != 0) == (game.links[cell - 1] & kit.RIGHT != 0) }
+            if y > 0 { assert (links & kit.UP != 0) == (game.links[cell - COLUMNS] & kit.DOWN != 0) }
+        }
+    }
 }

@@ -207,7 +207,7 @@ test "every slant and speed moves less than a pixel at a time" {
         assert (across * across + along * along - 1024 * 1024).abs() < 1200
         assert across >= 160 && along >= 480
         for speed in 1i32..=TOP_SPEED {
-            let parts = speed / PIXEL + 1
+            let parts = parts_of(speed)
             for way in [speed * across / 1024, speed * along / 1024] {
                 let sum: i32 = 0
                 for part in 0..parts {
