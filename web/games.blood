@@ -1,0 +1,14 @@
+/// The games on the page.
+namespace web
+
+/// The games in the order of the menu. A new game is one more line here, with the next number.
+///
+/// Everything the page wants from a game goes through this one place. False means that there is no
+/// such game.
+priv fn ask_game(game: u32, mut page: Page, task: Task) -> bool {
+    match game {
+        0 => run_task<vein.Game>(mut page, task)
+        _ => return false
+    }
+    true
+}

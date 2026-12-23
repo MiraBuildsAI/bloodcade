@@ -1,0 +1,16 @@
+namespace tools
+
+test "the packed page has every part, and rules that fit its script and style" {
+    let html: str = "<meta content=\"{{rules}}\">\n  <style>{{style}}</style>\n\n<script>{{script}}</script><i>{{module}}</i>"
+    let page = build_page(html, "/* a note */\n  b { color: red; }\n", "// a note\n  let a = 1 // kept\n", [1, 2, 3, 4, 5])
+    assert !page.contains("{{") && !page.contains("a note")
+    assert page.contains("--k:#12070b;") && page.contains("--g:#4fd6a5;")
+    assert page.contains("\nb { color: red; }\n</style>")
+    let script: str = "let a = 1 // kept\n"
+    assert page.contains("<script>$script</script>")
+    assert page.contains("script-src '${hash_source(script)}' 'wasm-unsafe-eval'")
+}
+
+test "a hash is written the way browsers want it" {
+    assert hash_source("") == "sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="
+}

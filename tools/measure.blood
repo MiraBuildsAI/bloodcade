@@ -1,0 +1,45 @@
+/// How long one frame takes: one step, drawing it, and turning it into the colors of a canvas.
+namespace tools
+
+priv const RUNS: u64 = 5
+
+priv fn measure() -> str {
+    let lines: str = ""
+    let page = web.new_page(false)
+    let pixels: Vec<u32> = Vec.filled(kit.PIXEL_COUNT, 0)
+    let game: u32 = 0
+    while page.find_game(game) {
+        let title = page.text(1)
+        // A long game, so that there is a lot to draw.
+        let replay = record_robot(mut page, game, 7, 20_000)
+        let times: Vec<u64> = []
+        times.reserve(150_000)
+        let total: u64 = 0
+        let allocations: u64 = 0
+        for _ in 0..RUNS {
+            let _ = page.watch(replay, "")
+            let time = 0.0
+            let before = std.perf.heap_allocs()
+            while page.mode is .Running {
+                time += FRAME_TIME
+                let start = std.perf.now_ns()
+                let _ = page.show_frame(time)
+                page.write_pixels(mut pixels)
+                let end = std.perf.now_ns()
+                times.push(end - start)
+                total += end - start
+            }
+            allocations += std.perf.heap_allocs() - before
+        }
+        let frames = times.len()
+        times.sort()
+        lines.push("$title, native: ${frames / RUNS} frames, $RUNS times. One frame takes ${in_us(total / frames)} on average, ")
+        lines.push("${in_us(times[frames / 2])} in the middle, 1 in 1000 more than ${in_us(times[frames - frames / 1000 - 1])}. ")
+        lines.push("Memory requests per frame: ${allocations / frames}.${allocations * 100 / frames % 100 / 10}${allocations * 100 / frames % 10}\n")
+        game += 1
+    }
+    lines
+}
+
+/// Nanoseconds as microseconds with one digit after the point.
+priv fn in_us(time: u64) -> str { "${time / 1000}.${time % 1000 / 100} us" }

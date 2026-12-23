@@ -1,0 +1,12 @@
+/// Programs that build and check the page: `tools.pack` and `tools.replays` make files, and
+/// `tools.measure` prints times. The scripts beside this file run them.
+Package {
+    name: "tools"
+    version: "0.1.0"
+    entry: "tools.main"
+    deps: [
+        Dep { name: "kit", source: .Path { path: "../kit" }, caps: [.Fs] }
+        Dep { name: "web", source: .Path { path: "../web" }, caps: [.Fs] }
+    ]
+    caps: [.Fs, .Env, .Stdio]
+}

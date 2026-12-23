@@ -1,0 +1,407 @@
+/// The page's memory and everything it can do: play, pause, watch a replay, and prepare text and
+/// sounds for JavaScript to show.
+namespace web
+
+@derive(Copy, Eq, Show)
+pub enum Mode {
+    /// In the menu.
+    Idle
+    Running
+    Paused
+    Over
+}
+
+/// While the player holds a button, a replay runs this many times as fast.
+priv const FAST_REPLAY: u32 = 4
+
+pub struct Page {
+    pub mode: Mode
+    /// Whether a replay is running instead of the player.
+    pub is_watching: bool
+    /// Less movement, for players who asked their system for that.
+    pub is_calm: bool
+    priv screen: kit.Screen
+    priv buttons: kit.Buttons
+    priv swipe: kit.Swipe
+    priv clock: kit.Clock
+    priv gamepad: u8
+    /// The buttons that were down in the last step.
+    priv held: u8
+    /// Buttons that went down while no game was running, for moving around the page.
+    priv pressed: u8
+    /// The sounds to start since the page last asked.
+    priv sounds: u32
+    /// Whether the screen has to be drawn again although no step was taken.
+    priv is_stale: bool
+    priv game: u32
+    /// The round being played, or 0. Its type depends on the game, so it lives behind a handle.
+    priv round: u64
+    priv replay: Option<kit.Replay>
+    priv reader: kit.ReplayReader
+    /// The last game the player finished, as text.
+    priv replay_text: str
+    priv scores: kit.Scores
+    /// How the last game ended.
+    pub score: u32
+    priv place: Option<u64>
+    priv has_won: bool
+    priv error: Option<kit.ReplayError>
+    /// What the last `Task.About`, `Task.Tune` and `Task.Hash` found.
+    priv about: kit.About
+    priv tune: Option<kit.Tune>
+    priv tune_player: kit.TunePlayer
+    priv hash: u64
+}
+
+/// One thing the page can want from a game.
+@derive(Copy)
+priv enum Task {
+    /// Puts what there is to know about it in `page.about`.
+    About
+    /// Puts one of its sounds in `page.tune`.
+    Sound { number: u32 }
+    /// Puts its music in `page.tune`.
+    Music
+    /// Draws its picture for the menu.
+    Cover { tick: u32 }
+    /// Starts a round, in the memory of the last one if there is one.
+    Start { seed: u32 }
+    /// Plays this many steps and draws.
+    Play { steps: u32 }
+    /// Lets the game's robot play this many steps, without drawing.
+    Robot { steps: u32 }
+    /// Plays `page.replay` out of sight, to see if it is right.
+    Check
+    /// Puts a number that stands for the whole state in `page.hash`.
+    Hash
+    /// Throws the round away.
+    Close
+}
+
+pub fn new_page(is_calm: bool) -> Page {
+    Page {
+        mode: .Idle
+        is_watching: false
+        is_calm
+        screen: kit.Screen.new()
+        buttons: kit.Buttons.new()
+        swipe: kit.Swipe.new()
+        clock: kit.Clock.new()
+        gamepad: 0
+        held: 0
+        pressed: 0
+        sounds: 0
+        is_stale: false
+        game: 0
+        round: 0
+        replay: .None
+        reader: kit.ReplayReader.new()
+        replay_text: ""
+        scores: kit.Scores.new()
+        score: 0
+        place: .None
+        has_won: false
+        error: .None
+        about: kit.About { id: "", title: "", summary: "", help: "", version: 0, buttons: 0 }
+        tune: .None
+        tune_player: kit.TunePlayer.new()
+        hash: 0
+    }
+}
+
+/// Does a task for the game `G`. `ask_game` picks the game.
+priv fn run_task<G: kit.Game + std.Storable>(mut page: Page, task: Task) {
+    match task {
+        .About => page.about = kit.about_game<G>()
+        .Sound(number) => {
+            let sounds = kit.game_sounds<G>()
+            page.tune = sounds.get_cloned(number.to_u64())
+        }
+        .Music => page.tune = .Some(kit.game_music<G>())
+        .Cover(tick) => kit.draw_game_cover<G>(tick, mut page.screen)
+        .Start(seed) => start_round<G>(mut page, seed)
+        .Play(steps) => play_round<G>(mut page, steps)
+        .Robot(steps) => play_robot_round<G>(mut page, steps)
+        .Check => page.error = find_replay_error<G>(page.replay)
+        .Hash => {
+            let round: kit.Round<G> = std.hot.box_take(page.round)
+            page.hash = round.hash()
+            std.hot.box_put(page.round, move round)
+        }
+        .Close => std.hot.box_drop<kit.Round<G>>(page.round)
+    }
+}
+
+priv fn start_round<G: kit.Game + std.Storable>(mut page: Page, seed: u32) {
+    if page.round == 0 {
+        let first: kit.Round<G> = kit.start_round(seed)
+        page.round = std.hot.box_new(move first)
+        return
+    }
+    let round: kit.Round<G> = std.hot.box_take(page.round)
+    round.restart(seed)
+    std.hot.box_put(page.round, move round)
+}
+
+priv fn play_round<G: kit.Game + std.Storable>(mut page: Page, steps: u32) {
+    let round: kit.Round<G> = std.hot.box_take(page.round)
+    for _ in 0..steps {
+        if page.mode is .Paused { break }
+        play_step(mut page, mut round)
+    }
+    round.draw(kit.View { best: page.scores.top(), is_calm: page.is_calm }, mut page.screen)
+    if page.mode is .Paused | .Over { page.screen.dim() }
+    std.hot.box_put(page.round, move round)
+}
+
+priv fn play_robot_round<G: kit.Game + std.Storable>(mut page: Page, steps: u32) {
+    let round: kit.Round<G> = std.hot.box_take(page.round)
+    let random = std.rand.seeded(0)
+    for _ in 0..steps {
+        round.step_robot(mut random)
+        if round.stage().is_over() {
+            finish_round(mut page, round)
+            break
+        }
+    }
+    std.hot.box_put(page.round, move round)
+}
+
+priv fn play_step<G: kit.Game>(mut page: Page, mut round: kit.Round<G>) {
+    let pressed = page.take_pressed()
+    if page.mode is .Over {
+        // The last sparks still fly.
+        page.pressed |= pressed
+        round.step(0)
+        return
+    }
+    if pressed & kit.PAUSE != 0 {
+        page.mode = .Paused
+        return
+    }
+    let is_fast = page.is_watching && page.held & kit.GAME_BUTTONS != 0
+    for _ in 0..if is_fast { FAST_REPLAY } else { 1 } {
+        round.step(page.next_buttons())
+        page.sounds |= round.stage().sounds()
+        if round.stage().is_over() {
+            finish_round(mut page, round)
+            return
+        }
+    }
+}
+
+priv fn finish_round<G: kit.Game>(mut page: Page, round: kit.Round<G>) {
+    page.mode = .Over
+    page.score = round.stage().score
+    page.has_won = round.stage().outcome() is .Won
+    page.place = .None
+    if page.is_watching { return }
+    page.place = page.scores.add(page.score)
+    page.replay_text = if round.to_replay() is .Some(replay) { replay.to_str() } else { "" }
+}
+
+priv fn find_replay_error<G: kit.Game>(replay: Option<kit.Replay>) -> Option<kit.ReplayError> {
+    let .Some(given) = replay else { return .Some(.NotAReplay) }
+    (try kit.check_replay<G>(given)).err()
+}
+
+/// Moves the buttons on by one step and gives those that went down.
+priv fn Page.take_pressed(mut page: Page) -> u8 {
+    let down = page.buttons.take_step()
+    let pressed = down & ~page.held
+    page.held = down
+    pressed
+}
+
+/// What the game gets to see as buttons: the player's, or the replay's.
+priv fn Page.next_buttons(mut page: Page) -> u8 {
+    if page.is_watching && page.replay is .Some(replay) { return page.reader.take_step(replay) }
+    page.held
+}
+
+/// Whether there is a game with this number. If so, `about_text` tells what it is.
+pub fn Page.find_game(mut page: Page, game: u32) -> bool { ask_game(game, mut page, .About) }
+
+/// Starts a game, or starts it over. `scores` is the text saved for it.
+pub fn Page.start(mut page: Page, game: u32, seed: u32, scores: [u8]) -> bool {
+    page.is_watching = false
+    page.begin(game, seed, scores)
+}
+
+/// Starts to play a replay. False when it can't be, and then `error_text` says why.
+pub fn Page.watch(mut page: Page, text: [u8], scores: [u8]) -> bool {
+    page.error = .None
+    match (try kit.read_replay(text)) {
+        .Err(why) => page.error = .Some(why)
+        .Ok(replay) => {
+            let seed = replay.seed
+            let game = page.find_id(replay.game)
+            page.replay = .Some(replay.clone())
+            match game {
+                .None => page.error = .Some(.UnknownGame)
+                .Some(number) => {
+                    let _ = ask_game(number, mut page, .Check)
+                    if page.error.is_none() {
+                        page.reader = kit.ReplayReader.new()
+                        page.is_watching = page.begin(number, seed, scores)
+                        return page.is_watching
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+/// The number of the game with this short name.
+pub fn Page.find_id(mut page: Page, id: str) -> Option<u32> {
+    let game: u32 = 0
+    while page.find_game(game) {
+        if page.about.id == id { return .Some(game) }
+        game += 1
+    }
+    .None
+}
+
+priv fn Page.begin(mut page: Page, game: u32, seed: u32, scores: [u8]) -> bool {
+    if page.round != 0 && page.game != game { page.close() }
+    if !ask_game(game, mut page, .Start { seed }) { return false }
+    page.game = game
+    page.scores = kit.Scores.from_bytes(scores)
+    page.mode = .Running
+    page.forget_buttons()
+    page.is_stale = true
+    page.clock.resume()
+    true
+}
+
+/// Back to the menu.
+pub fn Page.close(mut page: Page) {
+    if page.round != 0 { let _ = ask_game(page.game, mut page, .Close) }
+    page.round = 0
+    page.mode = .Idle
+    page.is_watching = false
+    page.forget_buttons()
+}
+
+/// Stops a running game, or lets a stopped one go on.
+pub fn Page.pause(mut page: Page, is_paused: bool) {
+    if is_paused && page.mode is .Running { page.mode = .Paused }
+    else if !is_paused && page.mode is .Paused { page.mode = .Running }
+    else { return }
+    page.forget_buttons()
+    page.is_stale = true
+    page.clock.resume()
+}
+
+priv fn Page.forget_buttons(mut page: Page) {
+    page.buttons.release_all()
+    page.held = 0
+    page.pressed = 0
+    page.sounds = 0
+}
+
+/// Moves on to the time of this frame, in milliseconds. True when the screen changed.
+pub fn Page.show_frame(mut page: Page, milliseconds: f64) -> bool {
+    let steps = page.clock.steps_at(milliseconds)
+    if page.mode is .Idle | .Paused {
+        for _ in 0..steps { page.pressed |= page.take_pressed() }
+        if page.mode is .Paused && page.pressed & kit.PAUSE != 0 { page.pause(false) }
+        else if !page.is_stale || page.mode is .Idle { return false }
+        steps = 0
+    } else if steps == 0 && !page.is_stale {
+        return false
+    }
+    page.is_stale = false
+    ask_game(page.game, mut page, .Play { steps })
+}
+
+/// Lets a robot play this many steps of a running game at once, for tests and measurements.
+pub fn Page.play_robot(mut page: Page, steps: u32) {
+    if page.mode is .Running { let _ = ask_game(page.game, mut page, .Robot { steps }) }
+}
+
+/// Draws a game's picture for the menu.
+pub fn Page.show_cover(mut page: Page, game: u32, tick: u32) -> bool {
+    ask_game(game, mut page, .Cover { tick })
+}
+
+/// The buttons that went down while no game was running, once.
+pub fn Page.take_menu_buttons(mut page: Page) -> u8 { std.mem.replace(mut page.pressed, 0) }
+
+/// The sounds that started, one bit for each, once.
+pub fn Page.take_sounds(mut page: Page) -> u32 { std.mem.replace(mut page.sounds, 0) }
+
+/// Gets one of a game's sounds ready for `fill_samples`, or its music, and says how many samples it
+/// has. 0 means that there is no such sound.
+pub fn Page.load_tune(mut page: Page, game: u32, sound: Option<u32>) -> u64 {
+    page.tune = .None
+    page.tune_player = kit.TunePlayer.new()
+    let _ = ask_game(game, mut page, if sound is .Some(number) { Task.Sound { number } } else { Task.Music })
+    if page.tune is .Some(tune) { tune.sample_count(sound.is_none()) } else { 0 }
+}
+
+pub fn Page.fill_samples(mut page: Page, mut out: [f32]) {
+    if page.tune is .Some(tune) { page.tune_player.fill(tune, mut out) }
+}
+
+pub fn Page.state_hash(mut page: Page) -> u64 {
+    page.hash = 0
+    if page.round != 0 { let _ = ask_game(page.game, mut page, .Hash) }
+    page.hash
+}
+
+pub fn Page.screen_hash(page: Page) -> u64 { page.screen.hash() }
+
+/// Writes the screen as colors for a canvas.
+pub fn Page.write_pixels(page: Page, mut pixels: [u32]) { page.screen.to_canvas(mut pixels) }
+
+/// The last game the player finished, as a replay, or an empty text.
+pub fn Page.replay_text(page: Page) -> str { page.replay_text.clone() }
+
+/// How the last game went, in a word or two.
+pub fn Page.result_title(page: Page) -> str {
+    if page.is_watching { "End of the replay" } else if page.has_won { "You did it!" } else { "Game over" }
+}
+
+/// How the last game went, in a sentence.
+pub fn Page.result_text(page: Page) -> str {
+    let points = if page.score == 1 { "1 point" } else { "${page.score} points" }
+    if page.is_watching { return "$points." }
+    match page.place {
+        .Some(place) if place == 1 => "$points, your best!"
+        .Some(place) => "$points, your number $place."
+        .None => "$points. Your best is ${page.scores.top()}."
+    }
+}
+
+pub fn Page.error_text(page: Page) -> str {
+    if page.error is .Some(error) { error.to_str() } else { "" }
+}
+
+// The texts that JavaScript can ask for, by number.
+priv const TEXT_ID: u32 = 0
+priv const TEXT_TITLE: u32 = 1
+priv const TEXT_SUMMARY: u32 = 2
+priv const TEXT_HELP: u32 = 3
+priv const TEXT_REPLAY: u32 = 4
+priv const TEXT_SCORES: u32 = 5
+priv const TEXT_RESULT_TITLE: u32 = 6
+priv const TEXT_RESULT: u32 = 7
+priv const TEXT_ERROR: u32 = 8
+
+/// One of the texts above. The first four are about the game that was found last.
+pub fn Page.text(page: Page, which: u32) -> str {
+    match which {
+        TEXT_ID => page.about.id.clone()
+        TEXT_TITLE => page.about.title.clone()
+        TEXT_SUMMARY => page.about.summary.clone()
+        TEXT_HELP => page.about.help.clone()
+        TEXT_REPLAY => page.replay_text.clone()
+        TEXT_SCORES => page.scores.to_str()
+        TEXT_RESULT_TITLE => page.result_title()
+        TEXT_RESULT => page.result_text()
+        TEXT_ERROR => page.error_text()
+        _ => ""
+    }
+}

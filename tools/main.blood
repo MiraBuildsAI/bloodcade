@@ -1,0 +1,31 @@
+/// Builds the page and writes what the checks need.
+///
+///     tools pack MODULE PAGE     puts the page together: one file that needs nothing else
+///     tools replays FILE         writes games of robots as replays, with a number for all frames
+///     tools measure              prints how long one frame takes, natively
+namespace tools
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        try {
+            if args.len() == 3 && args[0] == "pack" { pack(args[1], args[2])? }
+            else if args.len() == 2 && args[0] == "replays" { std.sys.write_text(args[1], write_replays())? }
+            else if args.len() == 1 && args[0] == "measure" { std.sys.Stdio.write_out(measure())? }
+            else {
+                std.sys.Stdio.eprintln("usage: tools pack MODULE PAGE | tools replays FILE | tools measure")
+                return 2
+            }
+            0
+        } catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("can't read or write a file")
+                1
+            }
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("a file isn't text")
+                1
+            }
+        }
+    }
+}

@@ -1,0 +1,188 @@
+namespace web
+
+/// A page whose clock moves by one step for each `wait`.
+priv struct Visit { page: Page, time: f64 = 1000.0 }
+
+priv fn visit() -> Visit {
+    let page = new_page(false)
+    let _ = page.show_frame(1000.0)
+    Visit { page: move page }
+}
+
+priv fn wait(mut visit: Visit, steps: u64) {
+    for _ in 0..steps {
+        visit.time += 1000.0 / 60.0
+        let _ = visit.page.show_frame(visit.time)
+    }
+}
+
+priv fn tap(mut visit: Visit, button: u8) {
+    visit.page.buttons.press(.Keyboard, button, true)
+    wait(mut visit, 1)
+    visit.page.buttons.press(.Keyboard, button, false)
+    wait(mut visit, 1)
+}
+
+/// Starts a game and turns into the wall, so that it ends soon.
+priv fn play_short_game(mut visit: Visit, seed: u32) {
+    assert visit.page.start(0, seed, "")
+    wait(mut visit, 80)
+    tap(mut visit, kit.UP)
+    for _ in 0..400 {
+        if visit.page.mode is .Over { break }
+        wait(mut visit, 1)
+    }
+    assert visit.page.mode is .Over
+}
+
+test "the page knows its games by number and by name" {
+    let page = new_page(false)
+    let game: u32 = 0
+    let ids: Vec<str> = []
+    while page.find_game(game) {
+        let id = page.text(TEXT_ID)
+        // Replays and saved scores need short names of small letters, each used once.
+        assert id.len() > 0 && id.len() <= 16 && !ids.contains(id)
+        for letter in std.bytes.of_str(id) { assert letter >= 'a' && letter <= 'z' }
+        assert page.find_id(id) is .Some(found) && found == game
+        assert page.text(TEXT_TITLE).len() > 0 && page.text(TEXT_SUMMARY).len() > 0 && page.text(TEXT_HELP).len() > 0
+        ids.push(id)
+        game += 1
+    }
+    assert game >= 1
+    assert page.find_id("nothing").is_none()
+    assert !page.start(game, 1, "")
+    assert page.mode is .Idle
+}
+
+test "a game runs, ends, and its replay plays back to the same end" {
+    let visit = visit()
+    assert !visit.page.show_frame(visit.time)
+    play_short_game(mut visit, 77)
+    let text = visit.page.text(TEXT_REPLAY)
+    let hash = visit.page.state_hash()
+    assert text.starts_with("bloodcade.vein.")
+    assert visit.page.text(TEXT_RESULT_TITLE) == "Game over"
+    visit.page.close()
+    assert visit.page.mode is .Idle && visit.page.state_hash() == 0
+
+    assert visit.page.watch(text, "scores1 50")
+    assert visit.page.is_watching && visit.page.mode is .Running
+    for _ in 0..1000 {
+        if visit.page.mode is .Over { break }
+        wait(mut visit, 1)
+        // Whoever watches can't change the game.
+        visit.page.buttons.press(.Keyboard, kit.LEFT, visit.time.to_u64() % 2 == 0)
+    }
+    assert visit.page.mode is .Over && visit.page.is_watching
+    assert visit.page.state_hash() == hash
+    assert visit.page.text(TEXT_RESULT_TITLE) == "End of the replay"
+    // Watching never adds a score.
+    assert visit.page.text(TEXT_SCORES) == "scores1 50"
+}
+
+test "a held button plays a replay faster" {
+    let visit = visit()
+    play_short_game(mut visit, 3)
+    let text = visit.page.text(TEXT_REPLAY)
+    let slow: u64 = 0
+    assert visit.page.watch(text, "")
+    while !(visit.page.mode is .Over) {
+        wait(mut visit, 1)
+        slow += 1
+    }
+    let fast: u64 = 0
+    assert visit.page.watch(text, "")
+    visit.page.buttons.press(.Keyboard, kit.RIGHT, true)
+    while !(visit.page.mode is .Over) {
+        wait(mut visit, 1)
+        fast += 1
+    }
+    assert fast * 3 < slow && fast * 5 > slow
+}
+
+test "bad replays are refused with a reason, and the page goes on" {
+    let visit = visit()
+    play_short_game(mut visit, 5)
+    let text = visit.page.text(TEXT_REPLAY)
+    for bad in ["", "hello", "bloodcade.", text[0..text.len() - 1].clone(), "${text}x", "🩸"] {
+        assert !visit.page.watch(bad, "")
+        assert visit.page.text(TEXT_ERROR).len() > 0
+    }
+    assert !visit.page.is_watching
+    play_short_game(mut visit, 6)
+    assert visit.page.watch(text, "")
+    assert visit.page.text(TEXT_ERROR) == ""
+}
+
+test "pausing stops the game, and it goes on where it was" {
+    let visit = visit()
+    assert visit.page.start(0, 9, "")
+    wait(mut visit, 90)
+    tap(mut visit, kit.PAUSE)
+    assert visit.page.mode is .Paused
+    let hash = visit.page.state_hash()
+    let _ = visit.page.take_menu_buttons()
+    wait(mut visit, 100)
+    assert visit.page.state_hash() == hash
+    // Buttons are for the menu now.
+    tap(mut visit, kit.DOWN)
+    assert visit.page.take_menu_buttons() == kit.DOWN && visit.page.take_menu_buttons() == 0
+    assert visit.page.state_hash() == hash
+    tap(mut visit, kit.PAUSE)
+    assert visit.page.mode is .Running
+    // A hidden tab: hours go by without a frame.
+    visit.page.pause(true)
+    visit.time += 9_000_000.0
+    wait(mut visit, 1)
+    assert visit.page.mode is .Paused
+    visit.page.pause(false)
+    wait(mut visit, 5)
+    assert visit.page.mode is .Running && visit.page.state_hash() != hash
+}
+
+test "a game that ends makes its sound once" {
+    let visit = visit()
+    assert visit.page.start(0, 77, "")
+    let heard: u32 = 0
+    let times: u64 = 0
+    for _ in 0..1000 {
+        wait(mut visit, 1)
+        let sounds = visit.page.take_sounds()
+        heard |= sounds
+        if sounds != 0 { times += 1 }
+    }
+    assert visit.page.mode is .Over
+    assert heard != 0 && times <= 4
+}
+
+test "sounds and music come out in pieces, the same as in one" {
+    let page = new_page(false)
+    let sound: u32 = 0
+    while page.load_tune(0, .Some(sound)) > 0 { sound += 1 }
+    assert sound >= 4
+    assert page.load_tune(5, .Some(0)) == 0
+    let length = page.load_tune(0, .None)
+    let whole: Vec<f32> = Vec.filled(length, 0.0)
+    page.fill_samples(mut whole)
+    assert page.load_tune(0, .None) == length
+    let at: u64 = 0
+    while at < length {
+        let piece: Vec<f32> = Vec.filled(std.num.min(4096, length - at), 0.0)
+        page.fill_samples(mut piece)
+        for i in 0..piece.len() { assert piece[i] == whole[at + i] }
+        at += piece.len()
+    }
+}
+
+test "the best scores are kept in order and told in words" {
+    let visit = visit()
+    play_short_game(mut visit, 77)
+    assert visit.page.text(TEXT_SCORES) == "scores1"
+    visit.page.score = 12
+    visit.page.place = .Some(1)
+    assert visit.page.text(TEXT_RESULT) == "12 points, your best!"
+    visit.page.score = 1
+    visit.page.place = .Some(3)
+    assert visit.page.text(TEXT_RESULT) == "1 point, your number 3."
+}

@@ -1,0 +1,99 @@
+/// The pictures on the page around the game, in the order JavaScript asks for them.
+namespace web
+
+priv const ICONS: [kit.Picture; 7] = [
+    // 0: the hero.
+    kit.picture("""
+        .....r......
+        .....rr.....
+        ....rrr.....
+        ....rorr....
+        ...rroorr...
+        ..rroorrrr..
+        ..rorrrrrr..
+        .rrwwrrwwrr.
+        .rrwkrrwkrr.
+        .rrrrrrrrrm.
+        .mrrrkkrrmm.
+        ..mrrrrrmm..
+        ...mmmmmm...
+        """)
+    // 1: back.
+    kit.picture("""
+        ...ww....
+        ..www....
+        .wwwwwwww
+        wwwwwwwww
+        .wwwwwwww
+        ..www....
+        ...ww....
+        """)
+    // 2: pause.
+    kit.picture("""
+        .........
+        .www.www.
+        .www.www.
+        .www.www.
+        .www.www.
+        .www.www.
+        .........
+        """)
+    // 3: go on.
+    kit.picture("""
+        ..ww.....
+        ..wwww...
+        ..wwwwww.
+        ..wwwwwww
+        ..wwwwww.
+        ..wwww...
+        ..ww.....
+        """)
+    // 4: sound is on.
+    kit.picture("""
+        ...w...w.
+        ..ww.w..w
+        wwww..w.w
+        wwww..w.w
+        wwww..w.w
+        ..ww.w..w
+        ...w...w.
+        """)
+    // 5: sound is off.
+    kit.picture("""
+        ...w.....
+        ..ww.r.r.
+        wwww.r.r.
+        wwww..r..
+        wwww.r.r.
+        ..ww.r.r.
+        ...w.....
+        """)
+    // 6: the round pad.
+    kit.picture("""
+        ........ddddddddd........
+        .....ddddddddddddddd.....
+        ....ddddddddwdddddddd....
+        ...ddddddddwwwdddddddd...
+        ..ddddddddwwwwwdddddddd..
+        .ddddddddwwwwwwwdddddddd.
+        .ddddddddddddddddddddddd.
+        .ddddddddddddddddddddddd.
+        ddddddddddddddddddddddddd
+        dddddwdddddddddddddwddddd
+        ddddwwdddddddddddddwwdddd
+        dddwwwdddddmmmdddddwwwddd
+        ddwwwwddddmmmmmddddwwwwdd
+        dddwwwdddddmmmdddddwwwddd
+        ddddwwdddddddddddddwwdddd
+        dddddwdddddddddddddwddddd
+        ddddddddddddddddddddddddd
+        .ddddddddddddddddddddddd.
+        .ddddddddddddddddddddddd.
+        .ddddddddwwwwwwwdddddddd.
+        ..ddddddddwwwwwdddddddd..
+        ...ddddddddwwwdddddddd...
+        ....ddddddddwdddddddd....
+        .....ddddddddddddddd.....
+        ........ddddddddd........
+        """)
+]

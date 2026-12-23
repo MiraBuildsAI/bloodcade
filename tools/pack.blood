@@ -1,0 +1,59 @@
+/// Puts the page together: HTML, style, script and the Blood module in one file. It opens with a
+/// double click, needs no server, and its rules let the browser load nothing else.
+namespace tools
+
+priv const PAGE_FOLDER: str = "web/page"
+
+priv fn pack(module_path: str, page_path: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let module = std.sys.Fs.read(module_path)?
+    let html = std.sys.Fs.read_text("$PAGE_FOLDER/index.html")?
+    let style = std.sys.Fs.read_text("$PAGE_FOLDER/style.css")?
+    let script = std.sys.Fs.read_text("$PAGE_FOLDER/app.js")?
+    std.sys.write_text(page_path, build_page(html, style, script, module))?
+}
+
+priv fn build_page(html: str, style: str, script: str, module: [u8]) -> str {
+    let packed = std.compress.deflate.deflate_level(module, 9)
+    let all_style = "${color_rules()}${tidy(style)}"
+    let all_script = tidy(script)
+    // The browser runs only the script and the style with these hashes.
+    let rules = "default-src 'none'; script-src '${hash_source(all_script)}' 'wasm-unsafe-eval'; style-src '${hash_source(all_style)}'; img-src data:; base-uri 'none'; form-action 'none'"
+    tidy(html)
+        .replace("{{rules}}", rules)
+        .replace("{{style}}", all_style)
+        .replace("{{script}}", all_script)
+        .replace("{{module}}", std.enc.base64_str(packed, .Standard))
+}
+
+/// The colors of the games as `--k`, `--d` and so on, so the page and the games share one table.
+priv fn color_rules() -> str {
+    let rules: str = ":root{"
+    for color in kit.COLORS {
+        if color.letter == '.' { continue }
+        rules.push("--")
+        rules.push_byte(color.letter & 127)
+        rules.push(":#")
+        for i in 0u32..6 { rules.push_byte(HEX[(color.rgb >> 20 - i * 4 & 15).to_u64()] & 127) }
+        rules.push(";")
+    }
+    rules.push("}\n")
+    rules
+}
+
+priv const HEX: [u8; 16] = b"0123456789abcdef"
+
+/// Leaves out what a browser doesn't need: spaces at the start of lines, empty lines, and lines
+/// that are only a comment.
+priv fn tidy(text: str) -> str {
+    let short: str = ""
+    for line in text.lines() {
+        let kept = line.trim()
+        let is_comment = kept.starts_with("//") || (kept.starts_with("/*") && kept.ends_with("*/"))
+        if kept.is_empty() || is_comment { continue }
+        short.push(kept)
+        short.push("\n")
+    }
+    short
+}
+
+priv fn hash_source(text: str) -> str { "sha256-${std.enc.base64_str(std.crypto.sha256(text), .Standard)}" }

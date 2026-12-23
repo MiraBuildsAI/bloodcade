@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="{{rules}}">
+<meta name="description" content="Small classic games inside a body. No server, no ads, nothing to install.">
+<title>bloodcade</title>
+<link rel="icon" href="data:,">
+<style>{{style}}</style>
+</head>
+<body>
+<main id="menu">
+  <h1><span class="spoken">bloodcade</span></h1>
+  <p id="tagline">Small classic games inside a body</p>
+  <ul id="games"></ul>
+  <button id="open-replay" type="button" data-label="Watch a replay"></button>
+  <p class="small">Your best scores stay in this browser. Nothing is sent anywhere.</p>
+</main>
+
+<main id="play" hidden>
+  <header>
+    <button id="back" type="button" data-icon="1" aria-label="Back to the menu"></button>
+    <h2 id="title"></h2>
+    <button id="mute" type="button" data-icon="4" aria-label="Sound" aria-pressed="true"></button>
+    <button id="pause" type="button" data-icon="2" aria-label="Pause"></button>
+  </header>
+  <div id="stage" tabindex="0" role="application" aria-label="Game">
+    <canvas id="screen" width="144" height="192" aria-hidden="true"></canvas>
+    <section id="panel" role="dialog" aria-labelledby="panel-title" aria-describedby="panel-text" hidden>
+      <h3 id="panel-title"></h3>
+      <p id="panel-text"></p>
+      <ol id="scores" aria-label="Your best scores"></ol>
+      <button id="resume" type="button" data-label="Go on"></button>
+      <button id="again" type="button" data-label="Play again"></button>
+      <button id="watch" type="button" data-label="Watch replay"></button>
+      <button id="copy" type="button" data-label="Copy replay"></button>
+      <button id="leave" type="button" data-label="Menu"></button>
+    </section>
+  </div>
+  <div id="pad" aria-hidden="true"></div>
+  <p id="keys" class="small">Arrow keys or WASD steer, P pauses, M mutes.</p>
+</main>
+
+<dialog id="replay-dialog" aria-labelledby="replay-title">
+  <form method="dialog">
+    <h2 id="replay-title" data-label="Replay"></h2>
+    <label for="replay-text">A replay is a whole game as text.</label>
+    <textarea id="replay-text" rows="6" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+    <p id="replay-error" role="alert"></p>
+    <button id="replay-play" type="button" data-label="Watch"></button>
+    <button id="replay-close" type="submit" data-label="Close"></button>
+  </form>
+</dialog>
+
+<p id="news" class="spoken" role="status"></p>
+<noscript><p>bloodcade needs JavaScript.</p></noscript>
+<script id="module" type="text/plain">{{module}}</script>
+<script>{{script}}</script>
+</body>
+</html>

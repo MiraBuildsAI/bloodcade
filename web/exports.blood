@@ -1,0 +1,190 @@
+/// What JavaScript can call. Each function hands its work to `Page`, which lives behind a handle.
+///
+/// Closures can't write to a caller's slice, so the functions that fill one take the page out of its
+/// box and put it back.
+///
+/// Text, pixels and samples go through memory that JavaScript got from `blood_alloc`: a slice here
+/// is an address and a length there.
+namespace web
+
+/// In what `bc_frame` answers: the mode is in the lowest two bits.
+priv const FRAME_WATCHING: u32 = 4
+priv const FRAME_CHANGED: u32 = 8
+
+@export("bc_open")
+pub fn c_open(is_calm: bool) -> u64 { std.hot.box_new(new_page(is_calm)) }
+
+@export("bc_set_calm")
+pub fn c_set_calm(handle: u64, is_calm: bool) {
+    std.hot.with_box_mut<Page, ()>(handle) { mut page => page.is_calm = is_calm }
+}
+
+/// Whether game number `game` is there. Then `bc_text` tells about it.
+@export("bc_find_game")
+pub fn c_find_game(handle: u64, game: u32) -> bool {
+    std.hot.with_box_mut<Page, bool>(handle) { mut page => page.find_game(game) }
+}
+
+/// The buttons that the game found last uses, one bit for each.
+@export("bc_game_buttons")
+pub fn c_game_buttons(handle: u64) -> u32 {
+    std.hot.with_box_mut<Page, u32>(handle) { mut page => page.about.buttons.to_u32() }
+}
+
+/// The best score in a saved text.
+@export("bc_best_score")
+pub fn c_best_score(scores: [u8]) -> u32 { kit.Scores.from_bytes(scores).top() }
+
+@export("bc_start")
+pub fn c_start(handle: u64, game: u32, seed: u32, scores: [u8]) -> bool {
+    std.hot.with_box_mut<Page, bool>(handle) { mut page => page.start(game, seed, scores) }
+}
+
+/// Which game a replay is for, or -1.
+@export("bc_replay_game")
+pub fn c_replay_game(handle: u64, replay: [u8]) -> i32 {
+    std.hot.with_box_mut<Page, i32>(handle) { mut page =>
+        let id = if (try kit.read_replay(replay)) is .Ok(found) { found.game.clone() } else { "" }
+        if page.find_id(id) is .Some(game) { game.to_i32() } else { -1 }
+    }
+}
+
+@export("bc_watch")
+pub fn c_watch(handle: u64, replay: [u8], scores: [u8]) -> bool {
+    std.hot.with_box_mut<Page, bool>(handle) { mut page => page.watch(replay, scores) }
+}
+
+@export("bc_pause")
+pub fn c_pause(handle: u64, is_paused: bool) {
+    std.hot.with_box_mut<Page, ()>(handle) { mut page => page.pause(is_paused) }
+}
+
+@export("bc_close")
+pub fn c_close(handle: u64) { std.hot.with_box_mut<Page, ()>(handle) { mut page => page.close() } }
+
+/// Moves on to this time and draws when something changed.
+@export("bc_frame")
+pub fn c_frame(handle: u64, milliseconds: f64, mut pixels: [u32]) -> u32 {
+    let page: Page = std.hot.box_take(handle)
+    let has_changed = page.show_frame(milliseconds)
+    if has_changed { page.screen.to_canvas(mut pixels) }
+    let mode: u32 = match page.mode { .Idle => 0, .Running => 1, .Paused => 2, .Over => 3 }
+    let watching = if page.is_watching { FRAME_WATCHING } else { 0 }
+    std.hot.box_put(handle, move page)
+    mode | watching | (if has_changed { FRAME_CHANGED } else { 0 })
+}
+
+/// The sounds that started since the last call, one bit for each.
+@export("bc_sounds")
+pub fn c_sounds(handle: u64) -> u32 {
+    std.hot.with_box_mut<Page, u32>(handle) { mut page => page.take_sounds() }
+}
+
+/// The buttons that went down outside a game since the last call, one bit for each.
+@export("bc_menu_buttons")
+pub fn c_menu_buttons(handle: u64) -> u32 {
+    std.hot.with_box_mut<Page, u32>(handle) { mut page => page.take_menu_buttons().to_u32() }
+}
+
+@export("bc_cover")
+pub fn c_cover(handle: u64, game: u32, tick: u32, mut pixels: [u32]) -> bool {
+    let page: Page = std.hot.box_take(handle)
+    let is_there = page.show_cover(game, tick)
+    page.screen.to_canvas(mut pixels)
+    std.hot.box_put(handle, move page)
+    is_there
+}
+
+/// A key that stands for one of the buttons.
+@export("bc_key")
+pub fn c_key(handle: u64, button: u32, is_down: bool) {
+    std.hot.with_box_mut<Page, ()>(handle) { mut page => page.buttons.press(.Keyboard, (button & 127).to_u8(), is_down) }
+}
+
+@export("bc_release_all")
+pub fn c_release_all(handle: u64) {
+    std.hot.with_box_mut<Page, ()>(handle) { mut page => page.buttons.release_all() }
+}
+
+/// A finger on the round pad, at `x`, `y` from its middle in parts of its radius. `is_down` is false
+/// when it lifts.
+@export("bc_pad")
+pub fn c_pad(handle: u64, x: f32, y: f32, is_down: bool) {
+    std.hot.with_box_mut<Page, ()>(handle) { mut page =>
+        page.buttons.set(.Touch, if is_down { kit.main_direction(x, y, 0.2) } else { 0 })
+    }
+}
+
+/// A finger on the picture. `phase` is 0 when it lands, 1 when it moves and 2 when it lifts.
+@export("bc_finger")
+pub fn c_finger(handle: u64, phase: u32, x: f32, y: f32) {
+    std.hot.with_box_mut<Page, ()>(handle) { mut page =>
+        if phase == 0 { page.swipe.start(x, y) }
+        let direction = page.swipe.move_to(x, y)
+        if direction != 0 { page.buttons.tap(.Touch, direction) }
+        if phase == 2 && page.swipe.finish() { page.buttons.tap(.Touch, kit.FIRE) }
+    }
+}
+
+@export("bc_gamepad")
+pub fn c_gamepad(handle: u64, pressed: u32, x: f32, y: f32) {
+    std.hot.with_box_mut<Page, ()>(handle) { mut page =>
+        page.gamepad = kit.read_gamepad(pressed, x, y, page.gamepad)
+        page.buttons.set(.Gamepad, page.gamepad)
+    }
+}
+
+/// Gets sound number `sound` of a game ready, or its music for -1, and says how many samples it has.
+@export("bc_load_tune")
+pub fn c_load_tune(handle: u64, game: u32, sound: i32) -> u32 {
+    std.hot.with_box_mut<Page, u32>(handle) { mut page =>
+        page.load_tune(game, if sound < 0 { .None } else { .Some(sound.to_u32()) }).to_u32()
+    }
+}
+
+/// Writes the next samples of the sound that was got ready.
+@export("bc_fill_samples")
+pub fn c_fill_samples(handle: u64, mut samples: [f32]) {
+    let page: Page = std.hot.box_take(handle)
+    page.fill_samples(mut samples)
+    std.hot.box_put(handle, move page)
+}
+
+/// Writes one of the texts that `Page.text` lists and gives its length. A text that doesn't fit is left out.
+@export("bc_text")
+pub fn c_text(handle: u64, which: u32, mut out: [u8]) -> u32 {
+    let text = std.hot.with_box_mut<Page, str>(handle) { mut page => page.text(which) }
+    if text.len() > out.len() { return 0 }
+    std.slice.copy_bytes(mut out, text).to_u32()
+}
+
+/// Writes text in the pixel font and gives its width, or 0 when it doesn't fit. It is 7 pixels high.
+@export("bc_label")
+pub fn c_label(text: [u8], color: u32, mut pixels: [u32]) -> u32 {
+    let width = kit.text_width(text).to_u64()
+    if width * 7 > pixels.len() || color > 10 { return 0 }
+    kit.write_label(text, color.to_u8(), mut pixels[0..width * 7])
+    width.to_u32()
+}
+
+/// Writes picture number `icon` of `icons.blood`. The answer is its width times 256 plus its height,
+/// or 0 when there is no such picture.
+@export("bc_icon")
+pub fn c_icon(icon: u32, mut pixels: [u32]) -> u32 {
+    if icon.to_u64() >= ICONS.len() { return 0 }
+    let art: view kit.Picture = ICONS[icon.to_u64()]
+    if art.pixels.len() > pixels.len() { return 0 }
+    kit.write_picture(art, mut pixels)
+    art.width * 256 + art.height
+}
+
+/// Numbers that stand for the state of the game and for the screen, to compare two builds.
+@export("bc_state_hash")
+pub fn c_state_hash(handle: u64) -> u64 {
+    std.hot.with_box_mut<Page, u64>(handle) { mut page => page.state_hash() }
+}
+
+@export("bc_screen_hash")
+pub fn c_screen_hash(handle: u64) -> u64 {
+    std.hot.with_box_mut<Page, u64>(handle) { mut page => page.screen.hash() }
+}

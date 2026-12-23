@@ -1,0 +1,56 @@
+/// Games played by robots, written down as replays. The check in `check_page.mjs` plays them in the
+/// browser's build and compares every frame.
+namespace tools
+
+/// The time between two frames, in milliseconds, as a 60 Hz screen has it.
+priv const FRAME_TIME: f64 = 16.666666666666668
+
+/// For how many steps the robot plays in each game before it lets go.
+priv const ROBOT_STEPS: [u32; 6] = [0, 700, 2_000, 5_000, 12_000, 30_000]
+
+/// One line for each game: the replay, its number of frames, the score, and one number for the
+/// state and the pixels of all its frames.
+priv fn write_replays() -> str {
+    let lines: str = ""
+    let page = web.new_page(false)
+    let game: u32 = 0
+    while page.find_game(game) {
+        for i in 0..ROBOT_STEPS.len() {
+            let replay = record_robot(mut page, game, 100 + i.to_u32(), ROBOT_STEPS[i])
+            let (frames, all) = play_back(mut page, replay)
+            lines.push("$replay $frames ${page.score} $all\n")
+        }
+        game += 1
+    }
+    lines
+}
+
+/// Lets a robot play, then nobody, until the game is over.
+priv fn record_robot(mut page: web.Page, game: u32, seed: u32, steps: u32) -> str {
+    page.close()
+    let _ = page.start(game, seed, "")
+    page.play_robot(steps)
+    let time = 0.0
+    while page.mode is .Running {
+        time += FRAME_TIME
+        let _ = page.show_frame(time)
+    }
+    page.replay_text()
+}
+
+/// Plays a replay frame by frame and gives the number of frames, and one number that stands for
+/// everything that could be seen.
+priv fn play_back(mut page: web.Page, replay: str) -> (u64, u64) {
+    let _ = page.watch(replay, "")
+    let all = kit.Hash.new()
+    let frames: u64 = 0
+    let time = 0.0
+    while page.mode is .Running {
+        time += FRAME_TIME
+        let _ = page.show_frame(time)
+        all.add(page.state_hash())
+        all.add(page.screen_hash())
+        frames += 1
+    }
+    (frames, all.value())
+}
