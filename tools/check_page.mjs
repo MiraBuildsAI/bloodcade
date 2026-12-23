@@ -2,7 +2,7 @@
 //
 //     frames    every frame of every replay has the same state and pixels as in the native build
 //     memory    memory doesn't grow while playing, however long
-//     damaged   damaged replays are refused, and don't crash or eat memory
+//     damaged   damaged replays are refused, and don't crash or eat memory, whichever game was played before
 //
 // With GAME, only its replays count. So several of these can run at the same time.
 import { readFileSync } from 'node:fs'
@@ -61,7 +61,7 @@ const checkMemory = () => {
     }
     sizes.push(page.memorySize())
   }
-  console.log(`memory: ${sizes[0]} bytes at the start, ${sizes[2]} after two rounds of ${[...longest.keys()].join(', ')}, ${sizes.at(-1)} after ${played} frames (${(played / 3600).toFixed(0)} minutes of play)`)
+  console.log(`${only ?? 'all'}: ${sizes[0]} bytes of memory at the start, ${sizes[2]} after two rounds, ${sizes.at(-1)} after ${played} frames (${(played / 3600).toFixed(0)} minutes of play)`)
   if (sizes.at(-1) !== sizes[2]) problems.push('memory goes on growing from round to round: ' + sizes)
 }
 
