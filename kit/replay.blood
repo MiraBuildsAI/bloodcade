@@ -1,5 +1,6 @@
 /// A whole game as one short line of text: which game, which version of its rules, the seed, how
-/// many steps it took, every button that went up or down, and every step in which a finger dragged.
+/// many steps it took, every button that went up or down, and every step in which a finger dragged or
+/// tapped.
 ///
 ///     bloodcade.vein.1.0000002a.1234.KQhC4gBx.k3Jq9w
 ///
@@ -11,6 +12,10 @@
 ///
 /// Dragging counts as button 6, and a second number says how far: 1, 2, 3, 4 for one pixel to the
 /// left, one to the right, two to the left, two to the right, and so on.
+///
+/// A tap counts as button 7, and a second number says where: `8 * (144 * y + x) + kind`. The kind is 0
+/// for a tap and 1 for a long press. The other six kinds are refused. They are for what later games
+/// need, such as a second finger that drags. So a tap takes about six letters.
 namespace kit
 
 /// A longer text is refused without looking at it.
@@ -20,10 +25,15 @@ pub const MAX_REPLAY_STEPS: u32 = 432_000
 /// The most letters the button changes may take. That's more than sixteen changes a second for the
 /// whole two hours, or 18 minutes with a finger that never rests.
 priv const MAX_KEYS: u64 = 131_072
-/// More letters than the changes of one step can take: six buttons and a drag, six letters each.
-priv const MAX_KEYS_PER_STEP: u64 = 42
+/// More letters than the changes of one step can take: six buttons, a drag and a tap, six letters each.
+priv const MAX_KEYS_PER_STEP: u64 = 48
 /// What stands in the place of the button when a finger dragged.
 priv const DRAGGED: u64 = 6
+/// And when it tapped.
+priv const TAPPED: u64 = 7
+/// The kinds of a tap in its second number.
+priv const SHORT_TAP: u64 = 0
+priv const LONG_TAP: u64 = 1
 
 priv const REPLAY_NAME: [u8; 9] = b"bloodcade"
 priv const ALPHABET: [u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
@@ -141,9 +151,11 @@ priv fn check_keys(replay: Replay) fails { ReplayError } {
         if change.gap == 0 && !is_first && change.button <= last_button { fail .Damaged }
         if change.gap > 0 || is_first { has_press = false }
         step += change.gap
-        if step >= replay.steps.to_u64() || change.button > DRAGGED { fail .Damaged }
+        if step >= replay.steps.to_u64() { fail .Damaged }
         if change.button == DRAGGED {
             at = read_drag(replay.keys, at)?.1
+        } else if change.button == TAPPED {
+            at = read_tap(replay.keys, at)?.1
         } else {
             let bit = (1u64 << change.button).to_u8()
             held ^= bit
@@ -174,6 +186,15 @@ priv fn read_drag(keys: [u8], at: u64) -> (i8, u64) fails { ReplayError } {
     (if number % 2 == 0 { way } else { 0 - way }, next)
 }
 
+/// Reads where a finger tapped, and where the next change starts.
+priv fn read_tap(keys: [u8], at: u64) -> (Tap, u64) fails { ReplayError } {
+    let (number, next) = read_letters(keys, at)?
+    let (pixel, kind) = (number >> 3, number & 7)
+    if pixel >= PIXEL_COUNT || kind > LONG_TAP { fail .Damaged }
+    let width = WIDTH.to_u64()
+    (Tap { x: (pixel % width).to_i32(), y: (pixel / width).to_i32(), is_long: kind == LONG_TAP }, next)
+}
+
 /// Reads the number that starts at `at`, and where the next one starts.
 priv fn read_letters(keys: [u8], at: u64) -> (u64, u64) fails { ReplayError } {
     let number: u64 = 0
@@ -199,6 +220,10 @@ priv fn push_drag(mut keys: Vec<u8>, drag: i8) {
     push_letters(mut keys, if way > 0 { (way * 2).to_u64() } else { (way * -2 - 1).to_u64() })
 }
 
+priv fn push_tap(mut keys: Vec<u8>, tap: Tap) {
+    push_letters(mut keys, (tap.y * WIDTH + tap.x).to_u64() << 3 | (if tap.is_long { LONG_TAP } else { SHORT_TAP }))
+}
+
 priv fn push_letters(mut keys: Vec<u8>, whole: u64) {
     let number = whole
     loop {
@@ -217,18 +242,23 @@ pub struct ReplayReader {
     priv last_change: u64
     priv held: u8
     priv drag: i8
+    priv tap: Option<Tap>
 }
 
 pub fn ReplayReader.new() -> ReplayReader {
-    ReplayReader { at: 0, step: 0, last_change: 0, held: 0, drag: 0 }
+    ReplayReader { at: 0, step: 0, last_change: 0, held: 0, drag: 0, tap: .None }
 }
 
 /// How far a finger dragged in the step that was taken last.
 pub fn ReplayReader.drag(reader: ReplayReader) -> i8 { reader.drag }
 
+/// Where a finger tapped in the step that was taken last.
+pub fn ReplayReader.tap(reader: ReplayReader) -> Option<Tap> { reader.tap }
+
 /// The buttons that are down in the next step.
 pub fn ReplayReader.take_step(mut reader: ReplayReader, replay: Replay) -> u8 {
     reader.drag = 0
+    reader.tap = .None
     while reader.at < replay.keys.len() {
         let change = read_change(replay.keys, reader.at) ?? return reader.held
         if reader.last_change + change.gap != reader.step { break }
@@ -237,6 +267,10 @@ pub fn ReplayReader.take_step(mut reader: ReplayReader, replay: Replay) -> u8 {
         if change.button == DRAGGED {
             let (way, next) = read_drag(replay.keys, reader.at) ?? return reader.held
             reader.drag = way
+            reader.at = next
+        } else if change.button == TAPPED {
+            let (tap, next) = read_tap(replay.keys, reader.at) ?? return reader.held
+            reader.tap = .Some(tap)
             reader.at = next
         } else {
             reader.held ^= (1u64 << change.button).to_u8()
@@ -268,8 +302,8 @@ pub fn Recorder.clear(mut recorder: Recorder) {
     recorder.is_full = false
 }
 
-/// Notes the buttons that are down in the next step, and how far a finger drags.
-pub fn Recorder.add_step(mut recorder: Recorder, held: u8, drag: i8 = 0) {
+/// Notes the buttons that are down in the next step, how far a finger drags, and where one taps.
+pub fn Recorder.add_step(mut recorder: Recorder, held: u8, drag: i8 = 0, tap: Option<Tap> = .None) {
     if recorder.step >= MAX_REPLAY_STEPS.to_u64() || recorder.keys.len() + MAX_KEYS_PER_STEP > MAX_KEYS {
         recorder.is_full = true
     }
@@ -287,6 +321,11 @@ pub fn Recorder.add_step(mut recorder: Recorder, held: u8, drag: i8 = 0) {
     if drag != 0 {
         push_change(mut recorder.keys, recorder.step - recorder.last_change, DRAGGED)
         push_drag(mut recorder.keys, drag)
+        recorder.last_change = recorder.step
+    }
+    if tap is .Some(place) {
+        push_change(mut recorder.keys, recorder.step - recorder.last_change, TAPPED)
+        push_tap(mut recorder.keys, place)
         recorder.last_change = recorder.step
     }
     recorder.step += 1

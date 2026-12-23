@@ -38,6 +38,9 @@ pub struct Input {
     /// How many of the screen's pixels a finger dragged to the right in this step, or to the left
     /// below 0. Only a game that asks for it in `About.has_drag` gets any.
     pub drag: i8 = 0
+    /// Where a finger or a mouse tapped the picture in this step. Only a game that asks for it in
+    /// `About.has_taps` gets any, and never more than one in a step.
+    pub tap: Option<Tap> = .None
 }
 
 pub fn Input.is_held(input: Input, button: u8) -> bool { input.held & button != 0 }

@@ -1,4 +1,4 @@
-/// Turns fingers and gamepad sticks into the same buttons a keyboard has.
+/// Turns fingers and gamepad sticks into the same buttons a keyboard has, or into taps on places.
 namespace kit
 
 /// How far a finger has to move to count as a swipe, in the page's own pixels.
@@ -84,6 +84,115 @@ pub fn Drag.take_step(mut drag: Drag) -> i8 {
     let whole = std.num.clamp(drag.way.to_i32(), -MAX_DRAG, MAX_DRAG)
     drag.way -= whole.to_f32()
     whole.to_i8()
+}
+
+/// A tap on a place of the screen.
+@derive(Copy, Eq, Show)
+pub struct Tap {
+    /// The pixel that was tapped, always inside the screen.
+    pub x: i32
+    pub y: i32
+    /// Whether the finger stayed down for `LONG_STEPS`. The right button of a mouse counts as that at
+    /// once.
+    pub is_long: bool
+}
+
+/// A finger that is down on the screen now, for a game to show what it is about to do.
+@derive(Copy, Eq, Show)
+pub struct Finger {
+    pub x: i32
+    pub y: i32
+    /// For how many steps it has been down. From `LONG_STEPS` on, its tap has already counted.
+    pub steps: u32
+}
+
+/// How many steps make a long press: 0.3 seconds.
+pub const LONG_STEPS: u32 = 18
+/// A finger that lifts after this many steps, but before `LONG_STEPS`, may have meant a tap or a long
+/// press. Nothing happens then, since the wrong one of the two can cost a life.
+priv const SHORT_STEPS: u32 = 13
+/// A finger that slips further than this, in the screen's pixels, taps nothing.
+priv const MOST_SLIP: f32 = 8.0
+/// How many taps may wait for their step.
+priv const MOST_TAPS: u64 = 4
+
+/// A finger or a mouse that taps places. The place counts where it landed. A long press counts while
+/// the finger is still down, so the player sees it at once.
+pub struct Pointer {
+    priv x: f32
+    priv y: f32
+    /// Steps since the finger landed, or `.None` when there is none that can still tap.
+    priv held_for: Option<u32>
+    /// The taps that wait, the first one first.
+    priv taps: [Tap; 4]
+    priv count: u64
+}
+
+pub fn Pointer.new() -> Pointer {
+    Pointer { x: 0.0, y: 0.0, held_for: .None, taps: [Tap { x: 0, y: 0, is_long: false }; 4], count: 0 }
+}
+
+/// A finger lands at `x`, `y`, in the screen's pixels. One that lands outside does nothing.
+pub fn Pointer.start(mut pointer: Pointer, x: f32, y: f32) {
+    // Written so that a place that isn't a number is outside.
+    let is_inside = x >= 0.0 && y >= 0.0 && x < WIDTH.to_f32() && y < HEIGHT.to_f32()
+    pointer.held_for = if is_inside { .Some(0) } else { .None }
+    if is_inside {
+        pointer.x = x
+        pointer.y = y
+    }
+}
+
+pub fn Pointer.move_to(mut pointer: Pointer, x: f32, y: f32) {
+    let is_near = (x - pointer.x).abs() <= MOST_SLIP && (y - pointer.y).abs() <= MOST_SLIP
+    if !is_near { pointer.held_for = .None }
+}
+
+/// Lifts the finger, which is a tap unless it stayed too long.
+pub fn Pointer.finish(mut pointer: Pointer) {
+    if pointer.held_for is .Some(steps) && steps < SHORT_STEPS { pointer.add_tap(false) }
+    pointer.held_for = .None
+}
+
+/// Takes the finger away without a tap.
+pub fn Pointer.cancel(mut pointer: Pointer) { pointer.held_for = .None }
+
+/// The right button of a mouse, which is a long press at once.
+pub fn Pointer.press_right(mut pointer: Pointer, x: f32, y: f32) {
+    pointer.start(x, y)
+    if pointer.held_for.is_some() { pointer.add_tap(true) }
+    pointer.held_for = .None
+}
+
+priv fn Pointer.add_tap(mut pointer: Pointer, is_long: bool) {
+    if pointer.count == MOST_TAPS { return }
+    pointer.taps[pointer.count] = Tap { x: pointer.x.to_i32(), y: pointer.y.to_i32(), is_long }
+    pointer.count += 1
+}
+
+/// Lets the finger stay down for one more step. True when this made it a long press.
+pub fn Pointer.wait_step(mut pointer: Pointer) -> bool {
+    let .Some(steps) = pointer.held_for else { return false }
+    // Whoever holds a finger down for a year still taps nothing more.
+    pointer.held_for = .Some(std.num.min(steps + 1, LONG_STEPS + 1))
+    if steps + 1 != LONG_STEPS { return false }
+    pointer.add_tap(true)
+    true
+}
+
+/// The next tap. More of them wait for the next steps.
+pub fn Pointer.take_step(mut pointer: Pointer) -> Option<Tap> {
+    if pointer.count == 0 { return .None }
+    let tap = pointer.taps[0]
+    for i in 1..MOST_TAPS { pointer.taps[i - 1] = pointer.taps[i] }
+    pointer.count -= 1
+    .Some(tap)
+}
+
+/// The finger that is down now.
+pub fn Pointer.finger(pointer: Pointer) -> Option<Finger> {
+    let .Some(steps) = pointer.held_for else { return .None }
+    .Some(Finger { x: pointer.x.to_i32(), y: pointer.y.to_i32(), steps })
 }
 
 /// The direction that `x`, `y` points in most, or 0 when it is shorter than `least`.

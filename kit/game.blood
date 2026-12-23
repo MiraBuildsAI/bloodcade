@@ -23,6 +23,10 @@ pub struct About {
     /// Whether a finger on the picture drags something sideways instead of swiping. There is no
     /// round pad then.
     pub has_drag: bool = false
+    /// Whether a finger or a mouse taps places on the picture, see `Tap`. Then nothing is swiped, and
+    /// there is no round pad. A keyboard and a gamepad can't tap, so the game has to give them a
+    /// cursor: the directions move it, `FIRE` is a tap and `EXTRA` a long press.
+    pub has_taps: bool = false
     /// Which keys to use, for the line below the picture.
     pub keys: str = "Arrow keys or WASD steer"
 }
@@ -37,7 +41,7 @@ pub struct Action {
 
 /// The directions on the round pad, or 0 when the game has none.
 pub fn About.pad(about: About) -> u8 {
-    if about.has_drag { return 0 }
+    if about.has_drag || about.has_taps { return 0 }
     let pad = about.buttons & DIRECTIONS
     for action in about.actions { pad &= ~action.button }
     pad
@@ -50,6 +54,8 @@ pub struct View {
     pub best: u32
     /// Less movement, for players who asked their system for that.
     pub is_calm: bool
+    /// The finger that is down on the picture, in a game with `About.has_taps`.
+    pub finger: Option<Finger> = .None
 }
 
 /// A game is plain code: it starts from a seed, moves on by one step at a time, and can be drawn at
@@ -74,6 +80,8 @@ pub trait Game {
     fn robot(game: Self, mut random: std.rand.Rng) -> u8;
     /// How far the robot drags in the next step, for a game with `About.has_drag`.
     fn robot_drag(game: Self) -> i8 { 0 }
+    /// Where the robot taps in the next step, for a game with `About.has_taps`.
+    fn robot_tap(game: Self) -> Option<Tap> { .None }
 }
 
 /// One game from its start to its end, written down as it goes.
@@ -98,14 +106,14 @@ pub fn Round.restart<G: Game>(mut round: Round<G>, seed: u32) {
     round.held = 0
 }
 
-/// Moves on by one step with these buttons down, while a finger drags this far. After the end only
-/// the effects still move.
-pub fn Round.step<G: Game>(mut round: Round<G>, held: u8, drag: i8 = 0) {
+/// Moves on by one step with these buttons down, while a finger drags this far or taps a place. After
+/// the end only the effects still move.
+pub fn Round.step<G: Game>(mut round: Round<G>, held: u8, drag: i8 = 0, tap: Option<Tap> = .None) {
     begin_step(mut round.stage)
     if round.stage.is_over() { return }
     let down = held & GAME_BUTTONS
-    round.recorder.add_step(down, drag)
-    let input = Input { held: down, pressed: down & ~round.held, drag }
+    round.recorder.add_step(down, drag, tap)
+    let input = Input { held: down, pressed: down & ~round.held, drag, tap }
     round.held = down
     round.game.step(input, mut round.stage)
 }
@@ -143,10 +151,11 @@ pub fn Round.to_replay<G: Game>(round: Round<G>) -> Option<Replay> {
 /// Lets the game's own robot play one step. Like a player, it presses at most one button in a step.
 pub fn Round.step_robot<G: Game>(mut round: Round<G>, mut random: std.rand.Rng) {
     let drag = round.game.robot_drag()
+    let tap = round.game.robot_tap()
     let wanted = round.game.robot(mut random)
     let pressed = wanted & ~round.held
     let first = pressed & (~pressed).wrapping_add(1)
-    round.step(round.held & wanted | first, drag)
+    round.step(round.held & wanted | first, drag, tap)
 }
 
 // These call the parts of a game that need no round, by the game's type.
@@ -160,7 +169,8 @@ pub fn game_music<G: Game>() -> Tune { G.music() }
 pub fn draw_game_cover<G: Game>(tick: u32, mut screen: Screen) { G.draw_cover(tick, mut screen) }
 
 /// Plays a whole replay without a screen and gives its score. It fails when the replay is for
-/// another version, doesn't end where it says, or has a finger dragging in a game without that.
+/// another version, doesn't end where it says, or has a finger dragging or tapping in a game without
+/// that.
 pub fn check_replay<G: Game>(replay: Replay) -> u32 fails { ReplayError } {
     let about = about_game<G>()
     if about.version != replay.version { fail .OtherVersion }
@@ -169,7 +179,8 @@ pub fn check_replay<G: Game>(replay: Replay) -> u32 fails { ReplayError } {
     for step in 1..=replay.steps {
         let held = reader.take_step(replay)
         if reader.drag() != 0 && !about.has_drag { fail .Damaged }
-        round.step(held, reader.drag())
+        if reader.tap().is_some() && !about.has_taps { fail .Damaged }
+        round.step(held, reader.drag(), reader.tap())
         if round.stage.is_over() {
             if step != replay.steps { fail .WrongEnd }
             return round.stage.score
