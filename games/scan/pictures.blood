@@ -169,16 +169,6 @@ priv const WHITE_CELL_ICON: kit.Picture = kit.picture("""
     ..ppppp..
     """)
 
-/// A drop that waits for its turn.
-priv const SPARE: kit.Picture = kit.picture("""
-    ..r..
-    .rrr.
-    rorrr
-    rorrr
-    rrrrr
-    .rrr.
-    """)
-
 /// The hero, without its eyes and its mouth.
 priv const HERO: kit.Picture = kit.picture("""
     ......r.......

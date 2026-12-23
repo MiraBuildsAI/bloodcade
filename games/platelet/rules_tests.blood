@@ -337,9 +337,9 @@ test "keys speed the platelet up, a finger moves it as far as it goes, and walls
     let (game, stage) = game_with([LAST_ONE])
     game.drops[0] = flying(72, 100, 0, true, false)
     step(mut game, mut stage, kit.LEFT)
-    assert game.platelet == 72 * PIXEL - FIRST_PUSH
+    assert game.platelet == 72 * PIXEL - kit.FIRST_PUSH
     let last = game.platelet
-    let way = FIRST_PUSH
+    let way = kit.FIRST_PUSH
     for _ in 0..12 {
         step(mut game, mut stage, kit.LEFT)
         assert last - game.platelet >= way

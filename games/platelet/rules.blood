@@ -18,9 +18,9 @@ namespace platelet
 pub const PIXEL: i32 = 256
 
 /// The inside of the vessel, in pixels of the screen. It has no floor.
-pub const LEFT: i32 = 6
-pub const RIGHT: i32 = 138
-pub const TOP: i32 = 24
+pub const LEFT: i32 = kit.VESSEL_LEFT
+pub const RIGHT: i32 = kit.VESSEL_RIGHT
+pub const TOP: i32 = kit.VESSEL_TOP
 pub const BOTTOM: i32 = 192
 /// Where the viruses start, and how big the place of one is.
 pub const VIRUS_TOP: i32 = 32
@@ -34,11 +34,6 @@ pub const PLATELET_HEIGHT: i32 = 8
 /// Half of the platelet's width, and when it is stretched.
 priv const NORMAL_HALF: i32 = 14 * PIXEL
 priv const WIDE_HALF: i32 = 21 * PIXEL
-
-/// How the platelet speeds up while a direction is held, each step.
-priv const FIRST_PUSH: i32 = 320
-priv const MORE_PUSH: i32 = 64
-priv const MOST_PUSH: i32 = 1152
 
 /// The ways the drop can fly, from almost straight up to far aside: how much of its speed goes
 /// sideways, and how much up or down, in 1024ths. It never flies quite straight or flat.
@@ -162,7 +157,7 @@ pub struct Game {
 
     /// The middle of the platelet.
     priv platelet: i32
-    priv push: i32
+    priv push: kit.Push
     priv drops: [Drop; 3]
     /// How long the platelet has been holding a drop.
     priv held_for: u32
@@ -198,7 +193,7 @@ pub fn new_game(seed: u32) -> Game {
         phase: .Playing
         time: 0
         platelet: (LEFT + RIGHT) / 2 * PIXEL
-        push: 0
+        push: kit.Push.new()
         drops: [NO_DROP; 3]
         held_for: 0
         touches: 0
@@ -309,14 +304,7 @@ pub fn Game.advance(mut game: Game, input: kit.Input, mut stage: kit.Stage) {
 
 /// The keys push the platelet, faster the longer they are held. A finger drags it along.
 priv fn Game.move_platelet(mut game: Game, input: kit.Input) {
-    let sideways = input.held & (kit.LEFT | kit.RIGHT)
-    let is_one_way = sideways == kit.LEFT || sideways == kit.RIGHT
-    if !is_one_way || input.pressed & sideways != 0 { game.push = 0 }
-    if is_one_way {
-        game.push = if game.push == 0 { FIRST_PUSH } else { std.num.min(game.push + MORE_PUSH, MOST_PUSH) }
-        game.platelet += if sideways == kit.LEFT { 0 - game.push } else { game.push }
-    }
-    game.platelet += input.drag.to_i32() * PIXEL
+    game.platelet += game.push.take_step(input) + input.drag.to_i32() * PIXEL
     game.keep_inside()
 }
 
@@ -634,7 +622,7 @@ priv fn add_state(game: Game, mut hash: kit.Hash) {
     hash.add(game.left.to_u64() << 32 | game.level.to_u64())
     hash.add(match game.phase { .Playing => 0, .Missed => 1, .Cleared => 2, .Ending => 3 })
     hash.add(game.time.to_u64() << 32 | game.spares.to_u64())
-    hash.add(game.platelet.to_u32().to_u64() << 32 | game.push.to_u32().to_u64())
+    hash.add(game.platelet.to_u32().to_u64() << 32 | game.push.speed.to_u32().to_u64())
     for drop in game.drops {
         let flight: i32 = match drop.flight { .Gone => 1, .Flying => 2, .Held(offset) => offset * 4 }
         hash.add(flight.to_u32().to_u64())

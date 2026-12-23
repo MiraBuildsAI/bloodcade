@@ -1,0 +1,27 @@
+/// Keys that move something sideways at the bottom of a vessel.
+namespace kit
+
+/// How fast it is at first, how much faster it gets in each step, and how fast at most, in 256ths of a
+/// pixel in each step.
+pub const FIRST_PUSH: i32 = 320
+priv const MORE_PUSH: i32 = 64
+pub const MOST_PUSH: i32 = 1152
+
+/// A direction that is held, and moves something faster the longer it is.
+@derive(Copy, Eq, Show)
+pub struct Push {
+    /// How fast it is now, always 0 or more.
+    pub speed: i32
+}
+
+pub fn Push.new() -> Push { Push { speed: 0 } }
+
+/// How far to move in this step, in 256ths of a pixel, and below 0 to the left.
+pub fn Push.take_step(mut push: Push, input: Input) -> i32 {
+    let sideways = input.held & (LEFT | RIGHT)
+    let is_one_way = sideways == LEFT || sideways == RIGHT
+    if !is_one_way || input.pressed & sideways != 0 { push.speed = 0 }
+    if !is_one_way { return 0 }
+    push.speed = if push.speed == 0 { FIRST_PUSH } else { std.num.min(push.speed + MORE_PUSH, MOST_PUSH) }
+    if sideways == LEFT { 0 - push.speed } else { push.speed }
+}

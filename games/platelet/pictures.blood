@@ -77,16 +77,6 @@ priv const DROP: kit.Picture = kit.picture("""
     ..rrrr..
     """)
 
-/// A drop that waits for its turn.
-priv const SPARE: kit.Picture = kit.picture("""
-    ..r..
-    .rrr.
-    rorrr
-    rorrr
-    rrrrr
-    .rrr.
-    """)
-
 // The helpers, each in its bubble. The signs differ, not only the colors.
 priv const WIDE_HELPER: kit.Picture = kit.picture("""
     ..wwwwwwww..
@@ -135,27 +125,4 @@ priv const SLOW_HELPER: kit.Picture = kit.picture("""
     wbbkkkkkkbbw
     .wbbbbbbbbw.
     ..wwwwwwww..
-    """)
-
-/// One piece of the vessel's wall, for the left side.
-priv const WALL_SIDE: kit.Picture = kit.picture("""
-    dmmmr.
-    dmmmr.
-    dmmmmr
-    dmrmmr
-    dmmmmr
-    dmmmmr
-    dmmmr.
-    dmmmr.
-    """)
-
-priv const WALL_TOP: kit.Picture = kit.picture("""
-    dddddddd
-    mmmmmmmm
-    mmmmmmmm
-    mmrmmmmm
-    mmmmmmmm
-    mmmmmmmm
-    rmmmmmmr
-    .rrrrrr.
     """)

@@ -8,7 +8,7 @@ priv const NAME_STEPS: u32 = 110
 
 priv fn draw_game(game: Game, stage: kit.Stage, view: kit.View, mut screen: kit.Screen) {
     screen.flow(if view.is_calm { 0 } else { game.age }, LEFT, TOP, RIGHT - LEFT, BOTTOM - TOP)
-    draw_wall(mut screen)
+    screen.vessel()
     game.draw_viruses(mut screen)
     for falling in game.helpers {
         if falling.is_there { screen.picture(picture_of(falling.helper), falling.x / PIXEL - 6, falling.y / PIXEL - 5) }
@@ -19,8 +19,8 @@ priv fn draw_game(game: Game, stage: kit.Stage, view: kit.View, mut screen: kit.
         draw_drop(drop.x / PIXEL, drop.y / PIXEL, drop.is_right, drop.is_down, drop.flight is .Flying, mut screen)
     }
     screen.rect(kit.INK, 0, 0, kit.WIDTH, kit.BAR_HEIGHT)
-    screen.score_line(SPARE, stage.score, view.best)
-    for i in 0..game.spares { screen.picture(SPARE, 57 + i.to_i32() * 7, 5) }
+    screen.score_line(kit.SPARE, stage.score, view.best)
+    screen.spares(game.spares)
     game.draw_words(mut screen)
 }
 
@@ -32,15 +32,6 @@ priv fn Game.draw_words(game: Game, mut screen: kit.Screen) {
         let number = game.level + 1
         screen.sign("LEVEL $number", MIDDLE, 118)
         screen.text_centered(LEVEL_TEXTS[game.level.to_u64() % LEVEL_COUNT].name, 142, kit.CORAL)
-    }
-}
-
-/// The vessel's wall, on three sides. It is cut open at the bottom.
-priv fn draw_wall(mut screen: kit.Screen) {
-    for i in 0i32..18 { screen.picture(WALL_TOP, i * 8, kit.BAR_HEIGHT) }
-    for i in 0i32..21 {
-        screen.picture(WALL_SIDE, 0, TOP + i * 8)
-        screen.picture_flipped(WALL_SIDE, RIGHT, TOP + i * 8, .Sideways)
     }
 }
 

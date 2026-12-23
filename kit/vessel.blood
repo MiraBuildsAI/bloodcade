@@ -1,9 +1,14 @@
-/// What all games draw the same way: the blood that flows behind everything, and the line with the
-/// scores.
+/// What several games draw the same way: the blood that flows behind everything, the walls of a vessel,
+/// and the line with the scores.
 namespace kit
 
 /// The height of the line with the scores, at the top of the screen.
 pub const BAR_HEIGHT: i32 = 16
+
+/// The inside of a vessel between two walls, in pixels of the screen. It is open at the bottom.
+pub const VESSEL_LEFT: i32 = 6
+pub const VESSEL_RIGHT: i32 = 138
+pub const VESSEL_TOP: i32 = 24
 
 /// Faint specks that drift down with the blood, inside a part of the screen.
 pub fn Screen.flow(mut screen: Screen, age: u32, x: i32, y: i32, width: i32, height: i32) {
@@ -14,6 +19,52 @@ pub fn Screen.flow(mut screen: Screen, age: u32, x: i32, y: i32, width: i32, hei
         let size = 2 + n % 2
         screen.rect(DUSK, x + (n * 37 + 11) % width, y + down, size, size)
     }
+}
+
+/// The walls of a vessel on three sides, below the line with the scores.
+pub fn Screen.vessel(mut screen: Screen) {
+    for i in 0i32..18 { screen.picture(WALL_TOP, i * 8, BAR_HEIGHT) }
+    for i in 0i32..21 {
+        screen.picture(WALL_SIDE, 0, VESSEL_TOP + i * 8)
+        screen.picture_flipped(WALL_SIDE, VESSEL_RIGHT, VESSEL_TOP + i * 8, .Sideways)
+    }
+}
+
+priv const WALL_SIDE: Picture = picture("""
+    dmmmr.
+    dmmmr.
+    dmmmmr
+    dmrmmr
+    dmmmmr
+    dmmmmr
+    dmmmr.
+    dmmmr.
+    """)
+
+priv const WALL_TOP: Picture = picture("""
+    dddddddd
+    mmmmmmmm
+    mmmmmmmm
+    mmrmmmmm
+    mmmmmmmm
+    mmmmmmmm
+    rmmmmmmr
+    .rrrrrr.
+    """)
+
+/// A drop that waits for its turn. It also stands for the score in games that have such drops.
+pub const SPARE: Picture = picture("""
+    ..r..
+    .rrr.
+    rorrr
+    rorrr
+    rrrrr
+    .rrr.
+    """)
+
+/// The drops that wait for their turn, in the middle of the line on top.
+pub fn Screen.spares(mut screen: Screen, count: u32) {
+    for i in 0..count { screen.picture(SPARE, 57 + i.to_i32() * 7, 5) }
 }
 
 /// The line on top: this score on the left, the best one on the right once there is one.

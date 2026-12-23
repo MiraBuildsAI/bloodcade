@@ -17,8 +17,8 @@ priv fn draw_game(game: Game, stage: kit.Stage, view: kit.View, mut screen: kit.
     game.draw_board(view.finger, view.is_calm, mut screen)
     if view.finger is .Some(finger) { game.draw_finger(finger, mut screen) }
     screen.rect(kit.INK, 0, 0, kit.WIDTH, kit.BAR_HEIGHT)
-    screen.score_line(SPARE, stage.score, view.best)
-    for i in 0..game.spares { screen.picture(SPARE, 57 + i.to_i32() * 7, 5) }
+    screen.score_line(kit.SPARE, stage.score, view.best)
+    screen.spares(game.spares)
     game.draw_strip(view.is_calm, mut screen)
     if game.phase is .Cleared && game.time > game.wave_count * WAVE_STEPS {
         screen.sign(if game.is_last_board() { "CURED" } else { "ALL HEALTHY" }, 72, 82)
