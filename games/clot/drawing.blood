@@ -1,0 +1,352 @@
+/// How Clot looks. Nothing here changes the game.
+namespace clot
+
+/// The top left corner of the vessel's inside on the screen, and the size of a cell.
+priv const FIELD_X: i32 = 8
+priv const FIELD_Y: i32 = 18
+priv const CELL_SIZE: i32 = 9
+priv const FIELD_WIDTH: i32 = 99
+priv const FIELD_HEIGHT: i32 = 162
+priv const WALL_WIDTH: i32 = 8
+/// The middle of the strip beside the vessel.
+priv const SIDE_X: i32 = 130
+/// How long it takes to come down after rows have dissolved.
+priv const SLIDE_STEPS: u32 = 7
+/// The clot is dangerously high when it reaches this row.
+priv const DANGER_ROW: u64 = 5
+
+/// What the eyes of a shape do.
+@derive(Copy)
+priv enum Eyes { None, Open { x: i32, y: i32 }, Closed }
+
+priv fn draw_game(game: Game, stage: kit.Stage, view: kit.View, mut screen: kit.Screen) {
+    screen.flow(if view.is_calm { 0 } else { game.age }, FIELD_X, FIELD_Y, FIELD_WIDTH, FIELD_HEIGHT)
+    game.draw_clot(mut screen)
+    if game.phase is .Falling { game.draw_falling(mut screen) }
+    draw_wall(game, view.is_calm, mut screen)
+    screen.rect(kit.INK, 0, 0, kit.WIDTH, kit.BAR_HEIGHT)
+    screen.score_line(SCORE_ICON, stage.score, view.best)
+    game.draw_side(view.is_calm, mut screen)
+    if game.phase is .Ending && game.time > 56 { draw_sign("BLOCKED", mut screen) }
+}
+
+priv fn draw_sign(text: str, mut screen: kit.Screen) {
+    let width = kit.text_width(text) + 12
+    let x = FIELD_X + (FIELD_WIDTH - width) / 2
+    screen.rect(kit.INK, x, FIELD_Y + 70, width, 19)
+    screen.rect(kit.RED, x, FIELD_Y + 70, width, 1)
+    screen.rect(kit.RED, x, FIELD_Y + 88, width, 1)
+    screen.text(text, x + 6, FIELD_Y + 76, kit.BONE)
+}
+
+/// The vessel. Its wall swells when the heart beats.
+priv fn draw_wall(game: Game, is_calm: bool, mut screen: kit.Screen) {
+    let swell: i32 = if game.phase is .Beating && game.time < 8 && !is_calm { 1 } else { 0 }
+    let right = FIELD_X + FIELD_WIDTH
+    for i in 0..9 {
+        let y = FIELD_Y + i.to_i32() * CELL_SIZE * 2
+        screen.picture(WALL, 0 - swell, y)
+        screen.picture_flipped(WALL, right + swell, y, .Sideways)
+    }
+    let bottom = FIELD_Y + FIELD_HEIGHT
+    screen.rect(kit.DUSK, 0, bottom, right + WALL_WIDTH, kit.HEIGHT - bottom)
+    screen.rect(kit.MAROON, 1, bottom + 1, right + WALL_WIDTH - 2, 8)
+    screen.rect(kit.RED, 3, bottom, right + WALL_WIDTH - 6, 1)
+}
+
+/// Draws one cell at a place on the screen. It melts together with the cells it holds on to.
+priv fn draw_cell(x: i32, y: i32, look: Look, links: u8, eyes: Eyes, mut screen: kit.Screen) {
+    let (up, down) = (links & kit.UP != 0, links & kit.DOWN != 0)
+    let (left, right) = (links & kit.LEFT != 0, links & kit.RIGHT != 0)
+    let from = if left { x } else { x + 1 }
+    let to = if right { x + 9 } else { x + 8 }
+    screen.rect(look.base, from, y + 2, to - from, 5)
+    screen.rect(look.base, if left { x } else { x + 2 }, y + 1, (if right { 9 } else { 7 }) - (if left { 0 } else { 2 }), 7)
+    if up { screen.rect(look.base, x + 1, y, 7, 2) }
+    else { screen.rect(look.light, if left { x } else { x + 2 }, y + 1, (if right { 9 } else { 6 }) - (if left { 0 } else { 2 }), 1) }
+    if down { screen.rect(look.base, x + 1, y + 7, 7, 2) }
+    else { screen.rect(look.dark, if left { x } else { x + 2 }, y + 7, (if right { 9 } else { 7 }) - (if left { 0 } else { 2 }), 1) }
+    if !right { screen.rect(look.dark, x + 7, y + 2, 1, if down { 7 } else { 5 }) }
+    if !left && !up { screen.dot(look.light, x + 1, y + 2) }
+    match eyes {
+        .None => draw_mark(x, y, look, mut screen)
+        .Open { x: look_x, y: look_y } => {
+            for side in [x + 1, x + 5] {
+                screen.rect(kit.BONE, side, y + 2, 3, 4)
+                screen.rect(kit.INK, side + 1 + look_x, y + 3 + look_y, 1, 2)
+            }
+        }
+        .Closed => {
+            screen.rect(kit.INK, x + 1, y + 4, 3, 1)
+            screen.rect(kit.INK, x + 5, y + 4, 3, 1)
+        }
+    }
+}
+
+priv fn draw_mark(x: i32, y: i32, look: Look, mut screen: kit.Screen) {
+    match look.mark {
+        .Dent => {
+            screen.rect(look.ink, x + 3, y + 3, 3, 3)
+            screen.dot(look.dark, x + 4, y + 4)
+        }
+        .Dot => screen.rect(look.ink, x + 3, y + 3, 2, 2)
+        .Cross => {
+            screen.rect(look.ink, x + 4, y + 3, 1, 3)
+            screen.rect(look.ink, x + 3, y + 4, 3, 1)
+        }
+        .Stripe => {
+            screen.rect(look.ink, x + 3, y + 3, 1, 3)
+            screen.rect(look.ink, x + 5, y + 3, 1, 3)
+        }
+        .Plain => {}
+    }
+}
+
+/// How far above its place something still is that came down `rows` rows, `time` steps ago.
+priv fn slide_offset(rows: u8, time: u32, steps: u32) -> i32 {
+    if rows == 0 || time >= steps { return 0 }
+    let all = (steps * steps).to_i32()
+    let done = (time * time).to_i32()
+    rows.to_i32() * CELL_SIZE * (all - done) / all
+}
+
+priv fn Game.draw_clot(game: Game, mut screen: kit.Screen) {
+    let is_beating = game.phase is .Beating
+    let steps = if is_beating { BEATING_STEPS } else { SLIDE_STEPS }
+    let time = if is_beating { game.time } else { game.since_slide }
+    let is_high = false
+    for y in 0..DANGER_ROW { if game.taken[y] != 0 { is_high = true } }
+    // The clot dries from below.
+    let dry = if game.phase is .Ending { game.time.to_u64() / 3 } else { 0 }
+    let sleepy: Eyes = if is_high || is_beating { Eyes.Open { x: 0, y: -1 } } else { Eyes.Closed }
+    for y in 0..ROWS {
+        if game.taken[y] == 0 { continue }
+        if game.phase is .Dissolving && game.full >> y & 1 == 1 {
+            game.draw_dissolving_row(y, mut screen)
+            continue
+        }
+        for x in 0..COLUMNS {
+            let cell = y * COLUMNS + x
+            if game.cells[cell] == 0 { continue }
+            let (px, py) = place_on_screen(x.to_i32(), y.to_i32())
+            let links = game.links[cell]
+            let eyes = if links & HAS_FACE != 0 { sleepy } else { Eyes.None }
+            let look = if ROWS - y <= dry { DRY } else { LOOKS[(game.cells[cell] - 1).to_u64()] }
+            draw_cell(px, py - slide_offset(game.slid[cell], time, steps), look, links, eyes, mut screen)
+        }
+    }
+}
+
+priv fn place_on_screen(x: i32, y: i32) -> (i32, i32) { (FIELD_X + x * CELL_SIZE, FIELD_Y + y * CELL_SIZE) }
+
+/// A full row turns into bubbles, from the middle to the sides.
+priv fn Game.draw_dissolving_row(game: Game, y: u64, mut screen: kit.Screen) {
+    for x in 0..COLUMNS {
+        let cell = y * COLUMNS + x
+        let (px, py) = place_on_screen(x.to_i32(), y.to_i32())
+        let time = game.time.to_i32() - (x.to_i32() - 5).abs() * 2
+        draw_dissolving_cell(px, py, LOOKS[(game.cells[cell] - 1).to_u64()], game.links[cell], time, mut screen)
+    }
+}
+
+priv fn draw_dissolving_cell(x: i32, y: i32, look: Look, links: u8, time: i32, mut screen: kit.Screen) {
+    if time < 0 { draw_cell(x, y, look, links, .None, mut screen) }
+    else if time < 4 { screen.rect(kit.BONE, x, y, 9, 9) }
+    else if time < 7 {
+        screen.rect(kit.PEACH, x + 1, y + 1, 7, 7)
+        screen.rect(kit.INK, x + 3, y + 3, 3, 3)
+    } else if time < 10 {
+        screen.rect(look.base, x + 2, y + 1, 5, 5)
+        screen.rect(kit.INK, x + 3, y + 2, 3, 3)
+    } else if time < 13 { screen.rect(look.base, x + 3, y - 1, 3, 3) }
+    else if time < 16 { screen.rect(look.dark, x + 4, y - 3, 1, 1) }
+}
+
+/// The shape on its way down, and a shadow where it would land.
+priv fn Game.draw_falling(game: Game, mut screen: kit.Screen) {
+    let falling = game.falling
+    let landing = landing_place(game.taken, falling)
+    let look = LOOKS[falling.shape.to_u64()]
+    let is_lying = landing.y == falling.y
+    // It slides down smoothly, and pales when it is about to stay where it lies.
+    let down = if is_lying { 0 } else { (game.progress * 9 / FULL_FALL).to_i32() }
+    let is_pale = is_lying && game.lying > LANDING_STEPS / 2 && game.lying / 3 % 2 == 0
+    let side: i32 = if game.direction == kit.LEFT { -1 } else if game.direction == kit.RIGHT { 1 } else { 0 }
+    let eyes = Eyes.Open { x: side, y: if side == 0 { 1 } else { 0 } }
+    if !is_lying {
+        for y in 0..BOX {
+            for x in 0..BOX {
+                if !has_cell(falling.shape, falling.turn, x, y) { continue }
+                let (px, py) = place_on_screen(landing.x + x, landing.y + y)
+                draw_shadow(px, py, links_of(falling, x, y), mut screen)
+            }
+        }
+    }
+    for y in 0..BOX {
+        for x in 0..BOX {
+            if !has_cell(falling.shape, falling.turn, x, y) { continue }
+            let (px, py) = place_on_screen(falling.x + x, falling.y + y)
+            let links = links_of(falling, x, y)
+            let shown = if is_pale { Look { base: look.light, ..look } } else { look }
+            draw_cell(px, py + down, shown, links, if links & HAS_FACE != 0 { eyes } else { Eyes.None }, mut screen)
+        }
+    }
+}
+
+/// Only the outline of a cell, without the sides where the shape goes on.
+priv fn draw_shadow(x: i32, y: i32, links: u8, mut screen: kit.Screen) {
+    let left: i32 = if links & kit.LEFT == 0 { 1 } else { 0 }
+    let right: i32 = if links & kit.RIGHT == 0 { 8 } else { 9 }
+    screen.rect(kit.DUSK, x + left, y + 1, right - left, 7)
+    if links & kit.DOWN != 0 { screen.rect(kit.DUSK, x + 1, y + 8, 7, 1) }
+    if links & kit.UP != 0 { screen.rect(kit.DUSK, x + 1, y, 7, 1) }
+    if links & kit.UP == 0 { screen.rect(kit.RED, x + left, y, right - left, 1) }
+    if links & kit.DOWN == 0 { screen.rect(kit.RED, x + left, y + 8, right - left, 1) }
+    if links & kit.LEFT == 0 { screen.rect(kit.RED, x, y + 1, 1, 7) }
+    if links & kit.RIGHT == 0 { screen.rect(kit.RED, x + 8, y + 1, 1, 7) }
+}
+
+/// The strip beside the vessel: the next shapes, the heart, how fast it beats, and the hero.
+priv fn Game.draw_side(game: Game, is_calm: bool, mut screen: kit.Screen) {
+    let left = FIELD_X + FIELD_WIDTH + WALL_WIDTH
+    screen.rect(kit.INK, left, kit.BAR_HEIGHT, kit.WIDTH - left, kit.HEIGHT - kit.BAR_HEIGHT)
+    draw_side_text("NEXT", 20, kit.PEACH, mut screen)
+    for i in 0..COMING { draw_small_shape(game.coming[i], SIDE_X, 40 + i.to_i32() * 18, mut screen) }
+    game.draw_heart(is_calm, mut screen)
+    let speed = 60 + game.pace() * 8
+    draw_side_text("$speed", 132, kit.BONE, mut screen)
+    draw_side_text("BPM", 141, kit.CORAL, mut screen)
+    game.draw_hero(is_calm, mut screen)
+}
+
+priv fn draw_side_text(text: str, y: i32, color: u8, mut screen: kit.Screen) {
+    screen.text(text, SIDE_X - kit.text_width(text) / 2, y, color)
+}
+
+/// A shape in cells of six pixels, around a place on the screen.
+priv fn draw_small_shape(shape: u8, x: i32, y: i32, mut screen: kit.Screen) {
+    let look = LOOKS[shape.to_u64()]
+    // The pair and the elbow don't use the left column of their square.
+    let first = if has_cell(shape, 0, 0, 0) || has_cell(shape, 0, 0, 1) { 0 } else { 1 }
+    let left = x - (3 - first) * 3 - first * 6
+    for row in 0..BOX {
+        for column in 0..BOX {
+            if !has_cell(shape, 0, column, row) { continue }
+            let (px, py) = (left + column * 6, y - 6 + (row - first_row(shape)) * 6)
+            screen.rect(look.base, px, py, 6, 6)
+            if !has_cell(shape, 0, column, row - 1) { screen.rect(look.light, px, py, 6, 1) }
+            if !has_cell(shape, 0, column, row + 1) { screen.rect(look.dark, px, py + 5, 6, 1) }
+            if !has_cell(shape, 0, column + 1, row) { screen.rect(look.dark, px + 5, py + 1, 1, 5) }
+        }
+    }
+}
+
+/// The heart fills from below. When it is full it pumps and asks for the beat.
+priv fn Game.draw_heart(game: Game, is_calm: bool, mut screen: kit.Screen) {
+    let is_full = game.heart == HEART_ROWS
+    let is_up = is_full && !is_calm && game.age % 40 < 8
+    let x = SIDE_X - 9
+    let y: i32 = if is_up { 95 } else { 96 }
+    let filled = game.heart * 2
+    for row in 0..HEART.height {
+        for column in 0..HEART.width {
+            let color = HEART.pixels[(row * HEART.width + column).to_u64()]
+            if color == kit.CLEAR { continue }
+            let is_filled = row + filled >= HEART.height
+            screen.dot(if is_filled { color } else { kit.DUSK }, x + column.to_i32(), y + row.to_i32())
+        }
+    }
+    if is_full && (is_calm || game.age % 40 < 26) { draw_side_text("BEAT", 116, kit.BONE, mut screen) }
+}
+
+priv fn Game.draw_hero(game: Game, is_calm: bool, mut screen: kit.Screen) {
+    let is_happy = game.phase is .Dissolving | .Beating
+    let is_worried = game.taken[DANGER_ROW] != 0
+    let hop: i32 = if is_happy && !is_calm { (game.time / 4 % 2).to_i32() * 3 } else { 0 }
+    let (x, y) = (SIDE_X - 6, 164 - hop)
+    screen.picture(HERO, x, y)
+    for eye in [x + 3, x + 7] {
+        if game.phase is .Ending {
+            screen.dot(kit.INK, eye, y + 7)
+            screen.dot(kit.INK, eye + 1, y + 8)
+        } else if is_happy {
+            screen.rect(kit.INK, eye, y + 7, 2, 1)
+        } else if game.age % 200 < 6 {
+            screen.rect(kit.MAROON, eye, y + 8, 2, 1)
+        } else {
+            screen.rect(kit.BONE, eye, y + 7, 2, 2)
+            screen.dot(kit.INK, eye, if is_worried { y + 7 } else { y + 8 })
+        }
+    }
+    if is_happy { screen.rect(kit.INK, x + 5, y + 9, 2, 2) }
+    else if is_worried { screen.rect(kit.INK, x + 4, y + 10, 4, 1) }
+    else { screen.rect(kit.INK, x + 5, y + 10, 2, 1) }
+}
+
+// The steps of the menu's picture: the clot rises, a shape falls into the gap, two rows dissolve,
+// and all of it sinks away again.
+priv const COVER_FALL: u32 = 30
+priv const COVER_LAND: u32 = 118
+priv const COVER_SINK: u32 = 200
+priv const COVER_STEPS: u32 = 230
+
+/// The menu's picture.
+priv fn draw_cover(tick: u32, mut screen: kit.Screen) {
+    let time = tick % COVER_STEPS
+    let sunk = if time < COVER_FALL { COVER_FALL - time } else if time > COVER_SINK { time - COVER_SINK } else { 0 }
+    let top: i32 = 42 + (sunk * sunk).to_i32() / 14
+    let since = if time > COVER_LAND { time - COVER_LAND } else { 0 }
+    let is_gone = since >= DISSOLVING_STEPS
+    screen.clear(kit.INK)
+    screen.flow(tick, 0, 0, kit.WIDTH, 96)
+    for row in 0..COVER_ROWS {
+        let is_full = row == 1 || row == 2
+        for column in 0..COVER_COLUMNS {
+            let letter = COVER[row * COVER_COLUMNS + column]
+            if letter == '.' || (is_full && is_gone) { continue }
+            let (x, y) = (column.to_i32() * CELL_SIZE, top + row.to_i32() * CELL_SIZE)
+            let look = LOOKS[((letter | 32) - 'a').to_u64()]
+            let links = cover_links(row, column)
+            let eyes: Eyes = if letter < 'a' { .Closed } else { .None }
+            if is_full && since > 0 {
+                draw_dissolving_cell(x, y, look, links, since.to_i32() - (column.to_i32() - 8).abs() * 3 / 2, mut screen)
+            } else {
+                let down = if row == 0 && is_gone { 18 - slide_offset(2, since - DISSOLVING_STEPS, SLIDE_STEPS) } else { 0 }
+                draw_cell(x, y + down, look, links, eyes, mut screen)
+            }
+        }
+    }
+    if time >= COVER_FALL && !is_gone { draw_cover_shape(std.num.min(time - COVER_FALL, COVER_LAND - COVER_FALL), since, mut screen) }
+}
+
+/// The shape that falls into the gap. It turns twice on its way, and dissolves `since` steps after it
+/// has landed.
+priv fn draw_cover_shape(time: u32, since: u32, mut screen: kit.Screen) {
+    let shape: u8 = 7
+    let turn: u8 = if time < 24 { 0 } else if time < 44 { 1 } else { 2 }
+    let column = if time < 14 { 5 } else if time < 34 { 6 } else { 7 }
+    let fall = std.num.min(time.to_i32() * 69 / 80, 69)
+    let place = Falling { shape, turn, x: 0, y: 0 }
+    for y in 0..BOX {
+        for x in 0..BOX {
+            if !has_cell(shape, turn, x, y) { continue }
+            let links = links_of(place, x, y)
+            let eyes: Eyes = if links & HAS_FACE != 0 { Eyes.Open { x: 0, y: 1 } } else { .None }
+            let (px, py) = ((column + x) * CELL_SIZE, fall - 27 + y * CELL_SIZE)
+            if since == 0 { draw_cell(px, py, LOOKS[shape.to_u64()], links, eyes, mut screen) }
+            else { draw_dissolving_cell(px, py, LOOKS[shape.to_u64()], links, since.to_i32(), mut screen) }
+        }
+    }
+}
+
+/// Cells with the same letter side by side are one shape.
+priv fn cover_links(row: u64, column: u64) -> u8 {
+    let cell = row * COVER_COLUMNS + column
+    let own = COVER[cell] | 32
+    let links: u8 = 0
+    if row > 0 && COVER[cell - COVER_COLUMNS] | 32 == own { links |= kit.UP }
+    if row + 1 < COVER_ROWS && COVER[cell + COVER_COLUMNS] | 32 == own { links |= kit.DOWN }
+    if column > 0 && COVER[cell - 1] | 32 == own { links |= kit.LEFT }
+    if column + 1 < COVER_COLUMNS && COVER[cell + 1] | 32 == own { links |= kit.RIGHT }
+    links
+}

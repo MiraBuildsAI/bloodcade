@@ -1,0 +1,288 @@
+/// The rules of Clot once more, written to be obvious instead of fast, to compare the real game with
+/// after every step. It shares nothing with `rules.blood` but the numbers of the buttons.
+namespace clot
+
+@derive(Copy, Eq, Show)
+priv struct Spot { x: i32, y: i32 }
+
+/// What happens once the wait is over.
+@derive(Copy, Eq)
+priv enum After { Nothing, LookForRows, TakeRowsOut, End }
+
+priv struct Model {
+    /// The vessel, row by row from the top. 0 is free, and other numbers are shapes.
+    rows: Vec<Vec<u8>>
+    shape: u8
+    /// The cell a shape turns around, and all its cells as steps away from that one.
+    middle: Spot
+    cells: Vec<Spot>
+    /// Where the next step down is, in 256ths of a row.
+    fallen: u32
+    lying: u32
+    moves_left: u32
+    lowest: i32
+    /// -1 for left, 1 for right, and how many steps ago that began.
+    way: i32
+    way_steps: u32
+    turn_early: bool
+    wait: u32
+    after: After
+    is_over: bool
+    score: u32
+    dissolved: u32
+    heart: u32
+    shapes: u32
+}
+
+/// The cells of each shape, seen from the one it turns around.
+priv fn cells_of(shape: u8) -> Vec<Spot> {
+    let base: Vec<(i32, i32)> = match shape {
+        0 => [(0, 0), (1, 0)]
+        1 => [(-1, 0), (0, 0), (1, 0)]
+        2 => [(0, 0), (1, 0), (0, 1)]
+        3 => [(-1, -1), (-1, 0), (0, 0), (1, 0)]
+        4 => [(1, -1), (-1, 0), (0, 0), (1, 0)]
+        5 => [(-1, -1), (0, -1), (0, 0), (1, 0)]
+        6 => [(0, -1), (1, -1), (-1, 0), (0, 0)]
+        7 => [(0, -1), (-1, 0), (0, 0), (1, 0)]
+        8 => [(-1, -1), (0, -1), (-1, 0), (0, 0), (1, 0)]
+        9 => [(0, -1), (1, -1), (-1, 0), (0, 0), (1, 0)]
+        _ => [(-1, -1), (1, -1), (-1, 0), (0, 0), (1, 0)]
+    }
+    [Spot { x: cell.0, y: cell.1 } for cell in base]
+}
+
+priv fn new_model(shape: u8) -> Model {
+    let rows: Vec<Vec<u8>> = []
+    for _ in 0..18 { rows.push([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) }
+    let model = Model {
+        rows
+        shape: 0
+        middle: Spot { x: 0, y: 0 }
+        cells: []
+        fallen: 0
+        lying: 0
+        moves_left: 0
+        lowest: 0
+        way: 0
+        way_steps: 0
+        turn_early: false
+        wait: 0
+        after: .Nothing
+        is_over: false
+        score: 0
+        dissolved: 0
+        heart: 8
+        shapes: 0
+    }
+    model.enter(shape)
+    model
+}
+
+/// A new shape comes in at the sixth column, with its highest cell in the top row.
+priv fn Model.enter(mut model: Model, shape: u8) {
+    model.shape = shape
+    model.cells = cells_of(shape)
+    let highest: i32 = 0
+    for cell in model.cells { highest = std.num.min(highest, cell.y) }
+    model.middle = Spot { x: 5, y: 0 - highest }
+    model.fallen = 0
+    model.lying = 0
+    model.moves_left = 12
+    model.lowest = model.middle.y
+    model.shapes += 1
+    if !model.fits(model.cells, model.middle) { model.stop(76, .End) }
+}
+
+priv fn Model.stop(mut model: Model, steps: u32, after: After) {
+    model.wait = steps
+    model.after = after
+}
+
+priv fn Model.fits(model: Model, cells: Vec<Spot>, middle: Spot) -> bool {
+    for cell in cells {
+        let (x, y) = (middle.x + cell.x, middle.y + cell.y)
+        if x < 0 || x > 10 || y > 17 { return false }
+        if y >= 0 && model.rows[y.to_u64()][x.to_u64()] != 0 { return false }
+    }
+    true
+}
+
+priv fn Model.is_free_below(model: Model) -> bool {
+    model.fits(model.cells, Spot { x: model.middle.x, y: model.middle.y + 1 })
+}
+
+/// Moves on by one step. `next` is the shape that the real game would bring next.
+priv fn advance_model(mut model: Model, held: u8, pressed: u8, next: u8) {
+    let is_left = held & kit.LEFT != 0
+    let is_right = held & kit.RIGHT != 0
+    model.way_steps += 1
+    let is_new_way = pressed & (kit.LEFT | kit.RIGHT) != 0
+    if pressed & kit.LEFT != 0 { model.way = -1 }
+    if pressed & kit.RIGHT != 0 { model.way = 1 }
+    if is_new_way { model.way_steps = 0 }
+    if (model.way == -1 && !is_left) || (model.way == 1 && !is_right) || model.way == 0 {
+        model.way = if is_left { -1 } else if is_right { 1 } else { 0 }
+        model.way_steps = 0
+    }
+
+    if model.wait > 0 {
+        if pressed & kit.UP != 0 && !(model.after is .End) { model.turn_early = true }
+        model.wait -= 1
+        if model.wait > 0 { return }
+        match model.after {
+            .Nothing => {}
+            .LookForRows => model.dissolve(true, next)
+            .TakeRowsOut => {
+                model.take_rows_out()
+                model.enter(next)
+            }
+            .End => model.is_over = true
+        }
+        return
+    }
+
+    let is_beat = pressed & kit.EXTRA != 0 && model.heart == 8
+    if is_beat || pressed & kit.FIRE != 0 {
+        while model.is_free_below() { model.middle.y += 1 }
+        if is_beat { model.heart = 0 }
+        model.put_down(is_beat, next)
+        return
+    }
+
+    if pressed & kit.UP != 0 || model.turn_early {
+        model.turn_early = false
+        let turned = [Spot { x: 0 - cell.y, y: cell.x } for cell in model.cells]
+        for y in [0i32, 1, -1] {
+            let has_turned = false
+            for x in [0i32, 1, -1] {
+                let place = Spot { x: model.middle.x + x, y: model.middle.y + y }
+                if !has_turned && model.fits(turned, place) {
+                    model.cells = turned.clone()
+                    model.place(place)
+                    has_turned = true
+                }
+            }
+            if has_turned { break }
+        }
+    }
+    let is_repeat = model.way_steps >= 10 && model.way_steps % 2 == 0
+    if model.way != 0 && (is_new_way || is_repeat) {
+        let place = Spot { x: model.middle.x + model.way, y: model.middle.y }
+        if model.fits(model.cells, place) { model.place(place) }
+    }
+
+    let stays = pressed & kit.DOWN != 0 && !model.is_free_below()
+    let speeds: [u32; 16] = [5, 6, 7, 9, 11, 13, 16, 20, 24, 29, 35, 43, 52, 63, 77, 94]
+    let pace = if model.dissolved >= 120 { 15 } else { model.dissolved / 8 }
+    model.fallen += if held & kit.DOWN != 0 { 128 } else { speeds[pace.to_u64()] }
+    if model.fallen >= 256 {
+        model.fallen -= 256
+        if model.is_free_below() { model.middle.y += 1 }
+    }
+    if model.middle.y > model.lowest {
+        model.lowest = model.middle.y
+        model.lying = 0
+        model.moves_left = 12
+    }
+    if model.is_free_below() { return }
+    model.fallen = 0
+    model.lying += 1
+    if model.lying == 31 || stays { model.put_down(false, next) }
+}
+
+priv fn Model.place(mut model: Model, place: Spot) {
+    model.middle = place
+    if model.lying == 0 || model.moves_left == 0 { return }
+    model.moves_left -= 1
+    model.lying = 0
+}
+
+priv fn Model.put_down(mut model: Model, is_beat: bool, next: u8) {
+    let sticks_out = false
+    for cell in model.cells {
+        let (x, y) = (model.middle.x + cell.x, model.middle.y + cell.y)
+        if y < 0 { sticks_out = true } else { model.rows[y.to_u64()][x.to_u64()] = model.shape + 1 }
+    }
+    if sticks_out {
+        model.stop(76, .End)
+    } else if is_beat {
+        // One cell after the other comes down, until none can.
+        let has_moved = true
+        while has_moved {
+            has_moved = false
+            for y in 0..17 {
+                for x in 0..11 {
+                    if model.rows[y][x] != 0 && model.rows[y + 1][x] == 0 {
+                        model.rows[y + 1][x] = model.rows[y][x]
+                        model.rows[y][x] = 0
+                        has_moved = true
+                    }
+                }
+            }
+        }
+        model.stop(14, .LookForRows)
+    } else {
+        model.dissolve(false, next)
+    }
+}
+
+priv fn is_full_row(row: Vec<u8>) -> bool {
+    for cell in row { if cell == 0 { return false } }
+    true
+}
+
+priv fn Model.dissolve(mut model: Model, is_beat: bool, next: u8) {
+    let full: u32 = 0
+    for row in model.rows { if is_full_row(row) { full += 1 } }
+    if full == 0 {
+        model.enter(next)
+        return
+    }
+    model.score += full * full * 10
+    model.dissolved += full
+    if !is_beat { model.heart = if model.heart + full > 8 { 8 } else { model.heart + full } }
+    model.stop(22, .TakeRowsOut)
+}
+
+priv fn Model.take_rows_out(mut model: Model) {
+    let kept: Vec<Vec<u8>> = []
+    for row in model.rows { if !is_full_row(row) { kept.push(row.clone()) } }
+    let rows: Vec<Vec<u8>> = []
+    for _ in 0..18 - kept.len() { rows.push([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) }
+    for row in kept { rows.push(row.clone()) }
+    model.rows = rows
+}
+
+/// What can be compared after every step.
+priv fn check_model(model: Model, game: Game, stage: kit.Stage) {
+    assert stage.score == model.score
+    assert stage.is_over() == model.is_over
+    assert game.heart() == model.heart && game.rows() == model.dissolved && game.shapes == model.shapes
+    assert (game.phase() is .Falling) == (model.wait == 0 && !model.is_over)
+    assert (game.phase() is .Beating) == (model.wait > 0 && model.after is .LookForRows)
+    assert (game.phase() is .Dissolving) == (model.wait > 0 && model.after is .TakeRowsOut)
+    if model.wait > 0 || model.is_over { return }
+    let falling = game.falling()
+    assert falling.shape == model.shape
+    let count: u64 = 0
+    for y in 0i32..3 { for x in 0i32..3 { if has_cell(falling.shape, falling.turn, x, y) { count += 1 } } }
+    assert count == model.cells.len()
+    for cell in model.cells {
+        let (x, y) = (model.middle.x + cell.x - falling.x, model.middle.y + cell.y - falling.y)
+        assert has_cell(falling.shape, falling.turn, x, y)
+    }
+    assert game.progress == model.fallen && game.lying == model.lying && game.moves_left == model.moves_left
+}
+
+/// The slower part of the check, for steps in which the clot changed.
+priv fn check_model_cells(model: Model, game: Game) {
+    for y in 0..ROWS {
+        let bits: u64 = 0
+        for x in 0..COLUMNS {
+            assert game.cells[y * COLUMNS + x] == model.rows[y][x]
+            if model.rows[y][x] != 0 { bits |= 1u64 << x }
+        }
+        assert game.taken[y] == bits
+    }
+}

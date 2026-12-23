@@ -1,0 +1,563 @@
+/// The rules of Clot.
+///
+/// Shapes of blood clot fall into a vessel of 11 by 18 cells, one after the other. The player moves
+/// and turns them. A row that is full dissolves, and everything above it comes down. The game ends
+/// when the vessel is blocked and the next shape has no room.
+///
+/// Our own twist: the heart. Every row that a shape fills charges it, and 8 rows make it full. Then
+/// the player can let it beat once. The shape drops, the pulse shakes the whole clot loose, every
+/// cell falls into the gaps below it, and all rows that are full now dissolve together. Rows that
+/// dissolve together are worth far more, so it pays to let the clot grow and beat late.
+namespace clot
+
+pub const COLUMNS: u64 = 11
+pub const ROWS: u64 = 18
+priv const CELL_COUNT: u64 = 198
+/// A row with every cell taken.
+priv const FULL_ROW: u64 = 2047
+
+/// A shape falls one row each time its speed has added up to this.
+pub const FULL_FALL: u32 = 256
+/// How fast shapes fall at each pace. That's from about 1 row a second to 22.
+priv const SPEEDS: [u32; 16] = [5, 6, 7, 9, 11, 13, 16, 20, 24, 29, 35, 43, 52, 63, 77, 94]
+/// How many rows make the shapes fall faster.
+pub const ROWS_PER_PACE: u32 = 8
+/// How fast a shape falls while down is held.
+pub const HURRY_SPEED: u32 = 128
+
+/// A held direction moves the shape again after this many steps,
+pub const REPEAT_DELAY: u32 = 10
+/// and then every time this many have passed.
+pub const REPEAT_STEPS: u32 = 2
+
+/// How long a shape lies before it becomes part of the clot, so it can still be moved.
+pub const LANDING_STEPS: u32 = 30
+/// How often moving it starts that time again. It gets this many again each time it gets deeper than
+/// before.
+pub const LANDING_MOVES: u32 = 12
+
+/// How many rows the heart needs to be full.
+pub const HEART_ROWS: u32 = 8
+/// One row is worth this much, and rows that dissolve together as much as their number times
+/// itself: 10, 40, 90, 160.
+pub const ROW_POINTS: u32 = 10
+
+/// How many of the next shapes can be seen.
+pub const COMING: u64 = 3
+
+priv const BEATING_STEPS: u32 = 14
+priv const DISSOLVING_STEPS: u32 = 22
+priv const ENDING_STEPS: u32 = 76
+
+/// Where a shape is tried when it doesn't fit after a turn, one after the other: beside, below and
+/// above. That lets it turn at a wall, at the clot and in narrow gaps.
+priv const NUDGES: [(i32, i32); 9] = [(0, 0), (1, 0), (-1, 0), (0, 1), (1, 1), (-1, 1), (0, -1), (1, -1), (-1, -1)]
+
+/// The places of the sounds in `Game.sounds`.
+priv const SOUND_MOVE: u32 = 0
+priv const SOUND_TURN: u32 = 1
+priv const SOUND_LAND: u32 = 2
+priv const SOUND_DROP: u32 = 3
+priv const SOUND_ROW: u32 = 4
+priv const SOUND_TWO_ROWS: u32 = 5
+priv const SOUND_MANY_ROWS: u32 = 6
+priv const SOUND_BEAT: u32 = 7
+priv const SOUND_HEART_FULL: u32 = 8
+priv const SOUND_NOT_YET: u32 = 9
+priv const SOUND_FASTER: u32 = 10
+priv const SOUND_BLOCKED: u32 = 11
+
+/// What is going on.
+@derive(Copy, Eq, Show)
+pub enum Phase {
+    /// The player has a shape.
+    Falling
+    /// The pulse shakes every cell down.
+    Beating
+    /// Full rows are going away.
+    Dissolving
+    /// The vessel is blocked.
+    Ending
+}
+
+/// A shape on its way down. `x`, `y` is the top left corner of its square, which can be outside the
+/// vessel.
+@derive(Copy, Eq, Show)
+pub struct Falling {
+    pub shape: u8
+    pub turn: u8
+    pub x: i32
+    pub y: i32
+}
+
+pub struct Game {
+    /// What is in each cell, row by row from the top: 0 for nothing, or one more than the shape it
+    /// came from.
+    priv cells: [u8; 198]
+    /// The cells of each row that are taken, one bit each with the left one lowest, to look them up
+    /// at once.
+    priv taken: [u64; 18]
+    /// What each cell holds on to, only for drawing: the directions of its neighbours from the same
+    /// shape, and `HAS_FACE`.
+    priv links: [u8; 198]
+    /// How many rows each cell came down last time, to draw it sliding.
+    priv slid: [u8; 198]
+    /// The steps since then.
+    priv since_slide: u32
+
+    priv phase: Phase
+    /// Steps since the phase began.
+    priv time: u32
+    priv falling: Falling
+    /// How far it is on its way to the next row, up to `FULL_FALL`.
+    priv progress: u32
+    /// How long it has been lying on something.
+    priv lying: u32
+    /// How often moving it can still start that time again.
+    priv moves_left: u32
+    /// The deepest row it reached.
+    priv deepest: i32
+
+    /// The direction that is held, or 0, and for how many steps.
+    priv direction: u8
+    priv held_for: u32
+    /// Whether to turn the next shape as soon as it comes, because turn was pressed too early.
+    priv is_turn_waiting: bool
+
+    priv coming: [u8; 3]
+    /// All shapes once, in the order they come next, and how many of them have come.
+    priv bag: [u8; 11]
+    priv used: u64
+
+    /// The rows that are dissolving, one bit each with the top one lowest.
+    priv full: u64
+    /// How many rows have dissolved so far.
+    priv rows: u32
+    /// How many rows the heart has, up to `HEART_ROWS`.
+    priv heart: u32
+    /// How many shapes have come.
+    priv shapes: u32
+    /// Steps since the start, for things that move by themselves.
+    priv age: u32
+    priv random: std.rand.Rng
+}
+
+/// In `Game.links`: this cell has the eyes of its shape.
+priv const HAS_FACE: u8 = 16
+
+/// An empty vessel with a full heart, and the first shape at its entrance.
+pub fn new_game(seed: u32) -> Game {
+    let game = Game {
+        cells: [0; 198]
+        taken: [0; 18]
+        links: [0; 198]
+        slid: [0; 198]
+        since_slide: 0
+        phase: .Falling
+        time: 0
+        falling: Falling { shape: 0, turn: 0, x: 0, y: 0 }
+        progress: 0
+        lying: 0
+        moves_left: 0
+        deepest: 0
+        direction: 0
+        held_for: 0
+        is_turn_waiting: false
+        coming: [0; 3]
+        bag: [0; 11]
+        used: SHAPE_COUNT
+        full: 0
+        rows: 0
+        heart: HEART_ROWS
+        shapes: 0
+        age: 0
+        random: std.rand.seeded(seed.to_u64())
+    }
+    for i in 0..SHAPE_COUNT { game.bag[i] = i.to_u8() }
+    for i in 0..COMING { game.coming[i] = take_from_bag(mut game) }
+    game.enter_next()
+    game
+}
+
+pub fn Game.phase(game: Game) -> Phase { game.phase }
+
+pub fn Game.falling(game: Game) -> Falling { game.falling }
+
+pub fn Game.heart(game: Game) -> u32 { game.heart }
+
+pub fn Game.rows(game: Game) -> u32 { game.rows }
+
+/// How fast the game is, from 0 to 15.
+pub fn Game.pace(game: Game) -> u32 { std.num.min(game.rows / ROWS_PER_PACE, 15) }
+
+pub fn Game.speed(game: Game) -> u32 { SPEEDS[game.pace().to_u64()] }
+
+/// The next shape. Every shape comes once before any comes again, and never twice in a row.
+priv fn take_from_bag(mut game: Game) -> u8 {
+    if game.used == SHAPE_COUNT {
+        let last = game.bag[SHAPE_COUNT - 1]
+        for i in 0..SHAPE_COUNT - 1 {
+            let place = i + game.random.below(SHAPE_COUNT - i)
+            let other = game.bag[place]
+            game.bag[place] = game.bag[i]
+            game.bag[i] = other
+        }
+        if game.bag[0] == last {
+            game.bag[0] = game.bag[SHAPE_COUNT - 1]
+            game.bag[SHAPE_COUNT - 1] = last
+        }
+        game.used = 0
+    }
+    game.used += 1
+    game.bag[game.used - 1]
+}
+
+priv fn take_coming(mut game: Game) -> u8 {
+    let next = game.coming[0]
+    for i in 1..COMING { game.coming[i - 1] = game.coming[i] }
+    game.coming[COMING - 1] = take_from_bag(mut game)
+    game.shapes += 1
+    next
+}
+
+/// A shape at the entrance, in the middle of the top rows.
+priv fn entering(shape: u8) -> Falling { Falling { shape, turn: 0, x: 4, y: 0 - first_row(shape) } }
+
+/// The cells that a row of the shape takes in the vessel, or `.None` when one is in the wall.
+priv fn row_bits(falling: Falling, y: i32) -> Option<u64> {
+    let bits = SHAPES[falling.shape.to_u64()][falling.turn.to_u64()][y.to_u64()]
+    if bits == 0 { return .Some(0) }
+    if falling.x >= 0 {
+        let moved = bits << falling.x.to_u64()
+        return if moved > FULL_ROW { .None } else { .Some(moved) }
+    }
+    let over = (0 - falling.x).to_u64()
+    if bits & (1u64 << over) - 1 != 0 { .None } else { .Some(bits >> over) }
+}
+
+/// Whether a shape has room where it is. Above the vessel there is room between the walls.
+priv fn has_room(taken: [u64; 18], falling: Falling) -> bool {
+    for y in 0..BOX {
+        let .Some(bits) = row_bits(falling, y) else { return false }
+        if bits == 0 { continue }
+        let row = falling.y + y
+        if row >= ROWS.to_i32() { return false }
+        if row >= 0 && taken[row.to_u64()] & bits != 0 { return false }
+    }
+    true
+}
+
+/// Where a shape would land if it dropped now.
+priv fn landing_place(taken: [u64; 18], falling: Falling) -> Falling {
+    let place = falling
+    loop {
+        let lower = Falling { y: place.y + 1, ..place }
+        if !has_room(taken, lower) { break }
+        place = lower
+    }
+    place
+}
+
+/// Where a shape ends up when it turns once to the right, or `.None` when it has no room.
+priv fn turned(taken: [u64; 18], falling: Falling) -> Option<Falling> {
+    for (x, y) in NUDGES {
+        let place = Falling {
+            turn: (falling.turn + 1) % 4
+            x: falling.x + x
+            y: falling.y + y
+            ..falling
+        }
+        if has_room(taken, place) { return .Some(place) }
+    }
+    .None
+}
+
+/// Moves on by one step.
+pub fn Game.advance(mut game: Game, input: kit.Input, mut stage: kit.Stage) {
+    game.age += 1
+    game.since_slide += 1
+    game.time += 1
+    game.hold_direction(input)
+    match game.phase {
+        .Falling => game.advance_falling(input, mut stage)
+        .Beating => {
+            if input.is_pressed(kit.UP) { game.is_turn_waiting = true }
+            if game.time >= BEATING_STEPS { game.dissolve_rows(true, mut stage) }
+        }
+        .Dissolving => {
+            if input.is_pressed(kit.UP) { game.is_turn_waiting = true }
+            if game.time >= DISSOLVING_STEPS { game.end_dissolving(mut stage) }
+        }
+        .Ending => if game.time >= ENDING_STEPS { stage.finish(false) }
+    }
+}
+
+/// Notes which direction is held. The one pressed last counts, and when it is let go, the other one
+/// if that is still down. This goes on between two shapes, so the next one can start to move at once.
+priv fn Game.hold_direction(mut game: Game, input: kit.Input) {
+    let sideways = input.pressed & (kit.LEFT | kit.RIGHT)
+    if sideways != 0 {
+        game.direction = sideways
+        game.held_for = 0
+    } else if game.direction != 0 && input.is_held(game.direction) {
+        game.held_for += 1
+    } else {
+        game.direction = input.held & (kit.LEFT | kit.RIGHT)
+        game.held_for = 0
+    }
+}
+
+/// Whether the held direction moves the shape in this step.
+priv fn Game.is_moving(game: Game, input: kit.Input) -> bool {
+    if game.direction == 0 { return false }
+    if input.is_pressed(game.direction) { return true }
+    game.held_for >= REPEAT_DELAY && (game.held_for - REPEAT_DELAY) % REPEAT_STEPS == 0
+}
+
+priv fn Game.advance_falling(mut game: Game, input: kit.Input, mut stage: kit.Stage) {
+    if input.is_pressed(kit.EXTRA) {
+        if game.heart == HEART_ROWS {
+            game.falling = landing_place(game.taken, game.falling)
+            game.heart = 0
+            game.land(true, mut stage)
+            return
+        }
+        stage.play(SOUND_NOT_YET)
+    }
+    if input.is_pressed(kit.FIRE) {
+        let place = landing_place(game.taken, game.falling)
+        let rows = place.y - game.falling.y
+        game.falling = place
+        if rows > 2 { stage.shake(6) }
+        stage.play(SOUND_DROP)
+        game.land(false, mut stage)
+        return
+    }
+    if input.is_pressed(kit.UP) || game.is_turn_waiting {
+        game.is_turn_waiting = false
+        if turned(game.taken, game.falling) is .Some(place) {
+            game.move_to(place)
+            stage.play(SOUND_TURN)
+        }
+    }
+    if game.is_moving(input) {
+        let place = Falling { x: game.falling.x + (if game.direction == kit.LEFT { -1 } else { 1 }), ..game.falling }
+        if has_room(game.taken, place) {
+            game.move_to(place)
+            if input.pressed != 0 { stage.play(SOUND_MOVE) }
+        }
+    }
+
+    // A new press on down says that the shape can stay where it lies.
+    let is_done = input.is_pressed(kit.DOWN) && !game.can_fall()
+    let speed = game.speed()
+    game.progress += if input.is_held(kit.DOWN) { std.num.max(speed, HURRY_SPEED) } else { speed }
+    if game.progress >= FULL_FALL {
+        game.progress -= FULL_FALL
+        if game.can_fall() { game.falling.y += 1 }
+    }
+    if game.falling.y > game.deepest {
+        game.deepest = game.falling.y
+        game.lying = 0
+        game.moves_left = LANDING_MOVES
+    }
+    if game.can_fall() { return }
+    game.progress = 0
+    game.lying += 1
+    if game.lying > LANDING_STEPS || is_done {
+        stage.play(SOUND_LAND)
+        game.land(false, mut stage)
+    }
+}
+
+priv fn Game.can_fall(game: Game) -> bool {
+    has_room(game.taken, Falling { y: game.falling.y + 1, ..game.falling })
+}
+
+/// Puts the shape somewhere else. One that was lying gets its time again, but not for ever.
+priv fn Game.move_to(mut game: Game, place: Falling) {
+    game.falling = place
+    if game.lying > 0 && game.moves_left > 0 {
+        game.lying = 0
+        game.moves_left -= 1
+    }
+}
+
+/// Makes the shape part of the clot. What comes next is a heartbeat, full rows, or the next shape.
+priv fn Game.land(mut game: Game, has_beat: bool, mut stage: kit.Stage) {
+    let falling = game.falling
+    let is_out = false
+    for y in 0..BOX {
+        for x in 0..BOX {
+            if !has_cell(falling.shape, falling.turn, x, y) { continue }
+            let row = falling.y + y
+            if row < 0 {
+                is_out = true
+                continue
+            }
+            let cell = (row * 11 + falling.x + x).to_u64()
+            game.cells[cell] = falling.shape + 1
+            game.links[cell] = links_of(falling, x, y)
+            game.taken[row.to_u64()] |= 1u64 << (falling.x + x).to_u64()
+        }
+    }
+    game.slid = [0; 198]
+    game.since_slide = 0
+    if is_out {
+        game.block(mut stage)
+    } else if has_beat {
+        game.phase = .Beating
+        game.time = 0
+        game.shake_down()
+        stage.shake(16)
+        stage.play(SOUND_BEAT)
+    } else {
+        game.dissolve_rows(false, mut stage)
+    }
+}
+
+/// Which neighbours in its shape a cell holds on to.
+priv fn links_of(falling: Falling, x: i32, y: i32) -> u8 {
+    let links: u8 = if x == 1 && y == 1 { HAS_FACE } else { 0 }
+    if has_cell(falling.shape, falling.turn, x, y - 1) { links |= kit.UP }
+    if has_cell(falling.shape, falling.turn, x, y + 1) { links |= kit.DOWN }
+    if has_cell(falling.shape, falling.turn, x - 1, y) { links |= kit.LEFT }
+    if has_cell(falling.shape, falling.turn, x + 1, y) { links |= kit.RIGHT }
+    links
+}
+
+/// The pulse: every cell falls as far as there is nothing below it.
+priv fn Game.shake_down(mut game: Game) {
+    game.taken = [0; 18]
+    for x in 0..COLUMNS {
+        let free = ROWS
+        for i in 0..ROWS {
+            let y = ROWS - 1 - i
+            let from = y * COLUMNS + x
+            if game.cells[from] == 0 { continue }
+            free -= 1
+            let to = free * COLUMNS + x
+            let (cell, face) = (game.cells[from], game.links[from] & HAS_FACE)
+            game.cells[from] = 0
+            game.links[from] = 0
+            game.cells[to] = cell
+            // The threads between the cells are torn.
+            game.links[to] = face
+            game.slid[to] = (free - y).to_u8()
+            game.taken[free] |= 1u64 << x
+        }
+    }
+}
+
+/// Starts to dissolve the full rows, or brings the next shape when there is none.
+priv fn Game.dissolve_rows(mut game: Game, has_beat: bool, mut stage: kit.Stage) {
+    let count: u32 = 0
+    game.full = 0
+    for y in 0..ROWS {
+        if game.taken[y] == FULL_ROW {
+            game.full |= 1u64 << y
+            count += 1
+        }
+    }
+    if count == 0 {
+        game.bring_next(mut stage)
+        return
+    }
+    let points = ROW_POINTS * count * count
+    let pace = game.pace()
+    game.phase = .Dissolving
+    game.time = 0
+    game.rows += count
+    stage.score += points
+    let highest = game.full.trailing_zeros().to_i32()
+    stage.show_points(points, FIELD_X + FIELD_WIDTH / 2, std.num.max(FIELD_Y + highest * CELL_SIZE - 4, FIELD_Y + 8))
+    stage.play(if count == 1 { SOUND_ROW } else if count == 2 { SOUND_TWO_ROWS } else { SOUND_MANY_ROWS })
+    if count > 2 { stage.shake(8 + count * 2) }
+    if !has_beat && game.heart < HEART_ROWS {
+        game.heart = std.num.min(game.heart + count, HEART_ROWS)
+        if game.heart == HEART_ROWS { stage.play(SOUND_HEART_FULL) }
+    }
+    if game.pace() > pace { stage.play(SOUND_FASTER) }
+}
+
+/// Takes the dissolved rows out, and what was above them comes down.
+priv fn Game.end_dissolving(mut game: Game, mut stage: kit.Stage) {
+    let gone: u64 = 0
+    game.slid = [0; 198]
+    game.since_slide = 0
+    for i in 0..ROWS {
+        let y = ROWS - 1 - i
+        if game.full >> y & 1 == 1 {
+            // The rows next to it have nothing to hold on to any more.
+            if y > 0 { game.cut_links(y - 1, kit.DOWN) }
+            if y + 1 < ROWS { game.cut_links(y + 1 + gone, kit.UP) }
+            gone += 1
+            continue
+        }
+        if gone == 0 { continue }
+        for x in 0..COLUMNS {
+            let (from, to) = (y * COLUMNS + x, (y + gone) * COLUMNS + x)
+            game.cells[to] = game.cells[from]
+            game.links[to] = game.links[from]
+            game.slid[to] = gone.to_u8()
+        }
+        game.taken[y + gone] = game.taken[y]
+    }
+    for y in 0..gone {
+        for x in 0..COLUMNS {
+            game.cells[y * COLUMNS + x] = 0
+            game.links[y * COLUMNS + x] = 0
+        }
+        game.taken[y] = 0
+    }
+    game.full = 0
+    game.bring_next(mut stage)
+}
+
+priv fn Game.cut_links(mut game: Game, y: u64, direction: u8) {
+    if y >= ROWS { return }
+    for x in 0..COLUMNS { game.links[y * COLUMNS + x] &= ~direction }
+}
+
+/// Puts the next shape at the entrance.
+priv fn Game.enter_next(mut game: Game) {
+    game.phase = .Falling
+    game.time = 0
+    game.falling = entering(take_coming(mut game))
+    game.progress = 0
+    game.lying = 0
+    game.moves_left = LANDING_MOVES
+    game.deepest = game.falling.y
+}
+
+priv fn Game.bring_next(mut game: Game, mut stage: kit.Stage) {
+    game.enter_next()
+    if !has_room(game.taken, game.falling) { game.block(mut stage) }
+}
+
+priv fn Game.block(mut game: Game, mut stage: kit.Stage) {
+    game.phase = .Ending
+    game.time = 0
+    stage.shake(24)
+    stage.play(SOUND_BLOCKED)
+}
+
+/// Adds everything that decides what happens next.
+priv fn add_state(game: Game, mut hash: kit.Hash) {
+    hash.add_bytes(game.cells)
+    hash.add(match game.phase { .Falling => 0, .Beating => 1, .Dissolving => 2, .Ending => 3 })
+    let falling = game.falling
+    hash.add(falling.shape.to_u64() << 32 | falling.turn.to_u64())
+    hash.add(falling.x.to_u32().to_u64() << 32 | falling.y.to_u32().to_u64())
+    hash.add(game.time.to_u64() << 32 | game.progress.to_u64())
+    hash.add(game.lying.to_u64() << 32 | game.moves_left.to_u64())
+    hash.add(game.deepest.to_u32().to_u64() << 32 | game.direction.to_u64())
+    hash.add(game.held_for.to_u64() << 1 | (if game.is_turn_waiting { 1 } else { 0 }))
+    for shape in game.coming { hash.add(shape.to_u64()) }
+    hash.add_bytes(game.bag)
+    hash.add(game.used << 32 | game.full)
+    hash.add(game.rows.to_u64() << 32 | game.heart.to_u64())
+    hash.add(game.shapes.to_u64() << 32 | game.age.to_u64())
+    let random = game.random.clone()
+    hash.add(random.next())
+}

@@ -1,0 +1,90 @@
+/// Clot as the kit and the page use it: drawing, sounds and replays.
+namespace clot
+
+priv const VIEW: kit.View = kit.View { best: 1234, is_calm: false }
+
+/// Lets the robot play for a while, then lets go until the vessel is blocked.
+priv fn play_robot(seed: u32, steps: u64) -> kit.Round<Game> {
+    let round: kit.Round<Game> = kit.start_round(seed)
+    let random = std.rand.seeded(0)
+    for _ in 0..steps { round.step_robot(mut random) }
+    for _ in 0..20_000 {
+        if round.stage().is_over() { break }
+        round.step(0)
+    }
+    assert round.stage().is_over()
+    round
+}
+
+test "the same seed and buttons give the same game, and other seeds another one" {
+    let first = play_robot(5, 3000)
+    let second = play_robot(5, 3000)
+    assert first.hash() == second.hash()
+    assert first.hash() != play_robot(6, 3000).hash()
+}
+
+test "drawing never changes the game, and draws the same each time" {
+    let round: kit.Round<Game> = kit.start_round(9)
+    let random = std.rand.seeded(0)
+    let screen = kit.Screen.new()
+    let other = kit.Screen.new()
+    other.clear(kit.GOLD)
+    for step in 0..2600 {
+        if step < 1400 { round.step_robot(mut random) } else { round.step(if step % 9 == 0 { kit.FIRE } else { 0 }) }
+        let before = round.hash()
+        round.draw(VIEW, mut screen)
+        assert round.hash() == before
+        round.draw(VIEW, mut other)
+        assert screen.hash() == other.hash()
+        round.draw(kit.View { best: 0, is_calm: true }, mut other)
+        assert round.hash() == before
+    }
+    assert round.stage().is_over()
+}
+
+test "the replay of a game gives its score" {
+    for i in 0..12 {
+        let round = play_robot(i.to_u32(), 700 + i * 300)
+        let .Some(replay) = round.to_replay() else { fail NotFound {} }
+        let text = replay.to_str()
+        assert kit.check_replay<Game>(kit.read_replay(text)?)? == round.stage().score
+        assert round.stage().score > 0
+    }
+}
+
+test "a replay with a finger that drags isn't one of Clot" {
+    let round: kit.Round<Game> = kit.start_round(1)
+    round.step(0, 5)
+    for _ in 0..20_000 { if !round.stage().is_over() { round.step(0) } }
+    let .Some(replay) = round.to_replay() else { fail NotFound {} }
+    assert (try kit.check_replay<Game>(replay)).err() is .Some(.Damaged)
+}
+
+test "the picture for the menu moves, and can be drawn at any time" {
+    let screen = kit.Screen.new()
+    draw_cover(0, mut screen)
+    let first = screen.hash()
+    draw_cover(5, mut screen)
+    assert screen.hash() != first
+    for i in 0..700 { draw_cover(i.to_u32() * 7, mut screen) }
+    draw_cover(std.u32.MAX, mut screen)
+    draw_cover(0, mut screen)
+    assert screen.hash() == first
+}
+
+test "every sound can be heard, is short, and never too loud" {
+    let sounds = game_sounds()
+    assert sounds.len() == (SOUND_BLOCKED + 1).to_u64()
+    let music = kit.game_music<Game>()
+    sounds.push(music)
+    for i in 0..sounds.len() {
+        let tune: view kit.Tune = sounds[i]
+        let samples: Vec<f32> = Vec.filled(tune.sample_count(false), 0.0)
+        let player = kit.TunePlayer.new()
+        player.fill(tune, mut samples)
+        let loudest: f32 = 0.0
+        for sample in samples { loudest = std.num.max(loudest, sample.abs()) }
+        assert loudest > 0.02 && loudest <= 1.0
+        assert i + 1 == sounds.len() || samples.len() < (kit.SAMPLE_RATE * 2).to_u64()
+    }
+}

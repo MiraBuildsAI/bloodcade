@@ -1,0 +1,367 @@
+namespace clot
+
+/// How a test plays.
+@derive(Copy)
+priv enum Player {
+    /// Presses anything at any time, several buttons at once too.
+    Wild
+    /// Plays like the robot, but now and then it does something else, or holds a button too long.
+    Clumsy
+    /// Goes on for ever.
+    Careful
+}
+
+priv fn press(player: Player, game: Game, held: u8, mut random: std.rand.Rng) -> u8 {
+    match player {
+        .Careful => robot_buttons(game)
+        .Wild => if random.below(6) == 0 { random.next().to_u8() & 127 } else { held }
+        .Clumsy => if random.below(60) == 0 { random.next().to_u8() & 63 & random.next().to_u8() }
+            else if held != 0 && random.below(8) == 0 { held }
+            else { robot_buttons(game) }
+    }
+}
+
+/// Plays one game next to the slow model and gives the game as it was in the end.
+priv fn play_beside_model(player: Player, seed: u64, max_steps: u64) -> kit.Round<Game> {
+    let random = std.rand.seeded(seed)
+    let round: kit.Round<Game> = kit.start_round(seed.to_u32())
+    let model = new_model(round.game().falling().shape)
+    // The page lets only one button go down in a step, so every player goes through it too.
+    let buttons = kit.Buttons.new()
+    let held: u8 = 0
+    let before: u8 = 0
+    let last_change = (0u32, model.after)
+    for _ in 0..max_steps {
+        held = press(player, round.game(), held, mut random)
+        buttons.set(.Keyboard, held)
+        let down = buttons.take_step() & kit.GAME_BUTTONS
+        let next = round.game().coming[0]
+        round.step(down)
+        advance_model(mut model, down, down & ~before, next)
+        before = down
+        check_model(model, round.game(), round.stage())
+        let change = (model.shapes, model.after)
+        if change.0 != last_change.0 || change.1 != last_change.1 {
+            last_change = change
+            check_model_cells(model, round.game())
+        }
+        if round.stage().is_over() { break }
+    }
+    check_model_cells(model, round.game())
+    round
+}
+
+test "wild players: every step is what the slow rules say" (seed: u64) {
+    for i in 0..600 { let _ = play_beside_model(.Wild, seed * 100_000 + i, 20_000) }
+}
+
+test "clumsy players: every step is what the slow rules say" (seed: u64) {
+    let most: u32 = 0
+    for i in 0..4 {
+        let round = play_beside_model(.Clumsy, seed * 100_000 + i, 6000)
+        most = std.num.max(most, round.game().rows())
+    }
+    assert most > 100
+}
+
+test "a careful robot dissolves hundreds of rows, at full speed too" {
+    let round = play_beside_model(.Careful, 1, 24_000)
+    assert round.game().rows() > 400 && round.game().pace() == 15
+    assert !round.stage().is_over()
+}
+
+// ---- One rule at a time ----
+
+priv fn step(mut game: Game, mut stage: kit.Stage, held: u8, pressed: u8 = 0) {
+    game.advance(kit.Input { held: held | pressed, pressed }, mut stage)
+}
+
+/// Fills the vessel from the bottom. `#` is taken.
+priv fn game_with(shape: u8, rows: Vec<str>) -> (Game, kit.Stage) {
+    let game = new_game(1)
+    for i in 0..rows.len() {
+        let y = ROWS - rows.len() + i
+        for x in 0..COLUMNS {
+            if rows[i].byte(x) == '#' {
+                game.cells[y * COLUMNS + x] = 1
+                game.taken[y] |= 1u64 << x
+            }
+        }
+    }
+    game.falling = entering(shape)
+    (game, kit.Stage.new(1))
+}
+
+/// The lowest rows of the vessel as text, to compare with a drawing.
+priv fn read_back(game: Game, rows: u64) -> Vec<str> {
+    let lines: Vec<str> = []
+    for y in ROWS - rows..ROWS {
+        let line: str = ""
+        for x in 0..COLUMNS { line.push(if game.cells[y * COLUMNS + x] != 0 { "#" } else { "." }) }
+        lines.push(line)
+    }
+    lines
+}
+
+priv const PAIR: u8 = 0
+priv const ROD: u8 = 1
+priv const FORK: u8 = 7
+priv const CUP: u8 = 10
+
+test "a held direction moves at once, waits, and then moves quickly" {
+    let (game, stage) = game_with(PAIR, [])
+    let places: Vec<i32> = []
+    step(mut game, mut stage, 0, kit.LEFT)
+    places.push(game.falling.x)
+    for _ in 0..16 {
+        step(mut game, mut stage, kit.LEFT)
+        places.push(game.falling.x)
+    }
+    let expected: Vec<i32> = [3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 2, 2, 1, 1, 0, 0, -1]
+    assert places == expected
+    // At the wall it stays, and the other direction works at once.
+    for _ in 0..20 { step(mut game, mut stage, kit.LEFT) }
+    assert game.falling.x == -1
+    step(mut game, mut stage, kit.LEFT, kit.RIGHT)
+    assert game.falling.x == 0
+    // Letting go of the later one gives the first one back, after its wait.
+    step(mut game, mut stage, kit.LEFT)
+    assert game.falling.x == 0
+    for _ in 0..10 { step(mut game, mut stage, kit.LEFT) }
+    assert game.falling.x == -1
+}
+
+test "a direction held between two shapes moves the next one at once" {
+    let (game, stage) = game_with(PAIR, [])
+    step(mut game, mut stage, 0, kit.LEFT)
+    for _ in 0..30 { step(mut game, mut stage, kit.LEFT) }
+    step(mut game, mut stage, kit.LEFT, kit.FIRE)
+    assert game.shapes == 2 && game.falling.x == 4
+    step(mut game, mut stage, kit.LEFT)
+    step(mut game, mut stage, kit.LEFT)
+    assert game.falling.x == 3
+}
+
+test "every shape can turn next to a wall, and four turns bring it back" {
+    for shape in 0..SHAPE_COUNT {
+        for column in 0..COLUMNS + 2 {
+            for turn in 0..TURNS {
+                let (game, _) = game_with(shape.to_u8(), [])
+                let start = Falling { turn: turn.to_u8(), x: column.to_i32() - 1, y: 8, ..game.falling }
+                if !has_room(game.taken, start) { continue }
+                let place = start
+                for _ in 0..TURNS {
+                    let next = turned(game.taken, place)
+                    assert next.is_some()
+                    if next is .Some(found) { place = found }
+                    assert (place.x - start.x).abs() <= 1 && place.y == start.y
+                }
+                assert place.turn == start.turn
+                if column > 0 && column < 9 { assert place == start }
+            }
+        }
+    }
+}
+
+test "a shape can turn into a gap that has just room for it" {
+    // A rod that lies beside a shaft stands up in it.
+    let (game, stage) = game_with(ROD, [
+        "....#.#####"
+        "....#.#####"
+        "....#.#####"
+    ])
+    game.falling = Falling { shape: ROD, turn: 0, x: 4, y: 13 }
+    step(mut game, mut stage, 0, kit.UP)
+    assert game.falling == Falling { shape: ROD, turn: 1, x: 4, y: 13 }
+    // With no room on any side it stays as it is.
+    let (closed, _) = game_with(ROD, [
+        "###########"
+        "####...####"
+        "###########"
+    ])
+    assert turned(closed.taken, Falling { shape: ROD, turn: 0, x: 4, y: 15 }).is_none()
+    // At the right wall it moves to the left.
+    let wall = Falling { shape: ROD, turn: 1, x: 9, y: 5 }
+    assert turned(closed.taken, wall) == .Some(Falling { shape: ROD, turn: 2, x: 8, y: 5 })
+}
+
+test "a shape that lies can still be moved for half a second" {
+    let (game, stage) = game_with(PAIR, [])
+    game.falling.y = 16
+    let steps: u32 = 0
+    while game.shapes == 1 {
+        step(mut game, mut stage, 0)
+        steps += 1
+    }
+    assert steps == LANDING_STEPS + 1
+    // Moving it in time starts the half second again.
+    let (moved, moved_stage) = game_with(PAIR, [])
+    moved.falling.y = 16
+    for _ in 0..LANDING_STEPS { step(mut moved, mut moved_stage, 0) }
+    step(mut moved, mut moved_stage, 0, kit.LEFT)
+    for _ in 0..LANDING_STEPS - 1 { step(mut moved, mut moved_stage, 0) }
+    assert moved.shapes == 1
+    step(mut moved, mut moved_stage, 0)
+    assert moved.shapes == 2
+    // A new press on down lets it stay at once. One that is held doesn't.
+    let (done, done_stage) = game_with(PAIR, [])
+    done.falling.y = 16
+    for _ in 0..5 { step(mut done, mut done_stage, kit.DOWN) }
+    assert done.shapes == 1
+    step(mut done, mut done_stage, 0, kit.DOWN)
+    assert done.shapes == 2
+}
+
+test "nobody can keep a shape from landing for ever" {
+    for shape in 0..SHAPE_COUNT {
+        let (game, stage) = game_with(shape.to_u8(), ["#.#.#.#.#.#", "##.##.##.##"])
+        let steps: u32 = 0
+        while game.shapes == 1 && steps < 5000 {
+            let button = match steps % 6 { 0 | 4 => kit.UP, 2 => kit.LEFT, _ => 0 }
+            step(mut game, mut stage, 0, button)
+            steps += 1
+        }
+        assert game.shapes == 2 && steps < 3000
+    }
+}
+
+test "holding down hurries, and drop lands at once" {
+    let (game, stage) = game_with(PAIR, [])
+    for _ in 0..32 { step(mut game, mut stage, kit.DOWN) }
+    assert game.falling.y == 15 && game.shapes == 1
+    let (other, other_stage) = game_with(PAIR, [])
+    step(mut other, mut other_stage, 0, kit.FIRE)
+    assert other.shapes == 2
+    assert read_back(other, 2) == ["...........", ".....##...."]
+}
+
+test "full rows dissolve together, and more at once are worth more" {
+    let below: [str; 3] = ["####.######", "####.######", "####.######"]
+    for count in 1u32..=3 {
+        let rows: Vec<str> = ["#.........#"]
+        for i in 0..count { rows.push(below[i.to_u64()].clone()) }
+        let (game, stage) = game_with(ROD, rows)
+        game.heart = 0
+        game.falling = Falling { shape: ROD, turn: 1, x: 3, y: 2 }
+        step(mut game, mut stage, 0, kit.FIRE)
+        assert game.phase is .Dissolving
+        assert stage.score == count * count * 10 && game.rows == count && game.heart == count
+        for _ in 0..DISSOLVING_STEPS { step(mut game, mut stage, 0) }
+        assert game.phase is .Falling && game.shapes == 2
+        // What was above has come down.
+        let left = read_back(game, 1)
+        assert left[0] == (if count == 3 { "#.........#" } else { "#...#.....#" })
+    }
+}
+
+test "the heart fills with eight rows, and beats only when it is full" {
+    let (game, stage) = game_with(PAIR, ["#.#.#.#.#.#"])
+    for heart in 0..HEART_ROWS {
+        game.heart = heart
+        step(mut game, mut stage, 0, kit.EXTRA)
+        assert game.phase is .Falling && game.shapes == 1 && game.heart == heart
+    }
+    game.heart = 7
+    game.falling = Falling { shape: ROD, turn: 0, x: 0, y: 0 }
+    game.cells = [0; 198]
+    game.taken = [0; 18]
+    game.taken[17] = FULL_ROW & ~7
+    game.taken[16] = FULL_ROW
+    for x in 3..COLUMNS { game.cells[17 * COLUMNS + x] = 1 }
+    for x in 0..COLUMNS { game.cells[16 * COLUMNS + x] = 1 }
+    // Two rows, but it can't be more than full.
+    game.falling.y = 16
+    step(mut game, mut stage, 0, kit.DOWN)
+    assert game.rows == 2 && game.heart == HEART_ROWS
+}
+
+test "a beat drops the shape, closes every gap, and dissolves all full rows together" {
+    let (game, stage) = game_with(PAIR, [
+        "#.........."
+        "##.########"
+        "#.##.####.#"
+        "###.###.##."
+        "########..#"
+    ])
+    step(mut game, mut stage, 0, kit.EXTRA)
+    assert game.phase is .Beating && game.heart == 0
+    let shaken = read_back(game, 6)
+    assert shaken == [
+        "..........."
+        "#....##...."
+        "#....##...."
+        "#########.#"
+        "###########"
+        "###########"
+    ]
+    for _ in 0..BEATING_STEPS { step(mut game, mut stage, 0) }
+    assert game.phase is .Dissolving
+    assert game.rows == 2 && stage.score == 40
+    // Rows from a beat don't fill the heart again.
+    assert game.heart == 0
+}
+
+test "turning while rows dissolve turns the next shape" {
+    let (game, stage) = game_with(ROD, ["####...####"])
+    game.coming[0] = FORK
+    step(mut game, mut stage, 0, kit.FIRE)
+    assert game.phase is .Dissolving
+    step(mut game, mut stage, 0, kit.UP)
+    while !(game.phase is .Falling) { step(mut game, mut stage, 0) }
+    assert game.falling.turn == 0
+    step(mut game, mut stage, 0)
+    assert game.falling.turn == 1
+    step(mut game, mut stage, 0)
+    assert game.falling.turn == 1
+}
+
+test "the game ends when the next shape has no room, or one sticks out" {
+    let tower: Vec<str> = [".....#....." for _ in 0..17]
+    let (game, stage) = game_with(PAIR, tower)
+    game.falling = Falling { shape: PAIR, turn: 0, x: 0, y: 10 }
+    game.coming[0] = CUP
+    step(mut game, mut stage, 0, kit.FIRE)
+    assert game.phase is .Ending
+    for _ in 0..ENDING_STEPS - 1 { step(mut game, mut stage, 0) }
+    assert !stage.is_over()
+    step(mut game, mut stage, 0)
+    assert stage.outcome() is .Lost
+    // A standing rod on the same tower: its top is above the vessel.
+    let (other, other_stage) = game_with(ROD, tower)
+    other.falling = Falling { shape: ROD, turn: 1, x: 4, y: -2 }
+    step(mut other, mut other_stage, 0, kit.FIRE)
+    assert other.phase is .Ending
+}
+
+test "every shape comes once in eleven, never twice in a row, and in every order" {
+    let game = new_game(3)
+    // The first shapes are out already, so begin with a new round of eleven.
+    while game.used != SHAPE_COUNT { let _ = take_from_bag(mut game) }
+    let last = game.bag[SHAPE_COUNT - 1]
+    let places: [[u32; 11]; 11] = [[0; 11]; 11]
+    for _ in 0..11_000 {
+        let seen: u64 = 0
+        for place in 0..SHAPE_COUNT {
+            let shape = take_from_bag(mut game)
+            assert shape != last && shape.to_u64() < SHAPE_COUNT
+            seen |= 1u64 << shape.to_u64()
+            places[shape.to_u64()][place] += 1
+            last = shape
+        }
+        assert seen == 2047
+    }
+    for shape in places { for count in shape { assert count > 800 && count < 1200 } }
+}
+
+test "shapes get faster by a little at a time, up to the top speed" {
+    let game = new_game(1)
+    let before = game.speed()
+    for rows in 1u32..=200 {
+        game.rows = rows
+        let speed = game.speed()
+        assert speed >= before && speed * 4 <= before * 5 + 4
+        assert speed == before || rows % ROWS_PER_PACE == 0
+        before = speed
+    }
+    assert before == 94 && before < HURRY_SPEED
+}

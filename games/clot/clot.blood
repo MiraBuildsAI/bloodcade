@@ -1,0 +1,33 @@
+/// Clot: falling shapes inside a blood vessel. This is the whole of it as the kit sees it; the rules
+/// are in `rules.blood`.
+namespace clot
+
+impl kit.Game for Game {
+    fn about() -> kit.About {
+        kit.About {
+            id: "clot"
+            title: "Clot"
+            summary: "Fill rows to dissolve them. Let the heart shake the rest."
+            help: "Shapes of blood clot fall into the vessel. Move and turn them so that they fill whole rows, and those dissolve. Eight rows fill the heart. Then let it beat: every cell falls into the gaps below, and all full rows dissolve at once. More rows together are worth far more."
+            version: 1
+            buttons: kit.GAME_BUTTONS
+            actions: [
+                kit.Action { button: kit.UP, label: "Turn" }
+                kit.Action { button: kit.FIRE, label: "Drop" }
+                kit.Action { button: kit.EXTRA, label: "Beat" }
+            ]
+            main: kit.UP
+            keys: "Arrows move, up turns, Space drops, C beats"
+        }
+    }
+    fn sounds() -> Vec<kit.Tune> { game_sounds() }
+    fn music() -> kit.Tune { MUSIC.clone() }
+    fn start(seed: u32) -> Game { new_game(seed) }
+    fn step(mut game: Game, input: kit.Input, mut stage: kit.Stage) { game.advance(input, mut stage) }
+    fn draw(game: Game, stage: kit.Stage, view: kit.View, mut screen: kit.Screen) {
+        draw_game(game, stage, view, mut screen)
+    }
+    fn draw_cover(tick: u32, mut screen: kit.Screen) { draw_cover(tick, mut screen) }
+    fn add_to_hash(game: Game, mut hash: kit.Hash) { add_state(game, mut hash) }
+    fn robot(game: Game, mut random: std.rand.Rng) -> u8 { robot_buttons(game) }
+}

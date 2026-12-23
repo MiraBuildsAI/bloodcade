@@ -1,0 +1,60 @@
+/// The shapes that fall into the vessel. There are eleven, made of two to five cells.
+namespace clot
+
+pub const SHAPE_COUNT: u64 = 11
+/// How many ways round a shape can be.
+pub const TURNS: u64 = 4
+/// Every shape fits into a square of this many cells, and turns around its middle one.
+pub const BOX: i32 = 3
+
+/// Every shape as it comes in.
+priv const SHAPE_SHEET: str = """
+    ... ... ... #.. ..# ##. .## .#. ##. .## #.#
+    .## ### .## ### ### .## ##. ### ### ### ###
+    ... ... .#. ... ... ... ... ... ... ... ...
+    """
+
+/// Which cells of its square a shape takes, by shape, turn and row. The lowest bit is the left
+/// column.
+priv const SHAPES: [[[u64; 3]; 4]; 11] = read_shapes()
+
+priv fn read_shapes() -> [[[u64; 3]; 4]; 11] {
+    let shapes: [[[u64; 3]; 4]; 11] = [[[0; 3]; 4]; 11]
+    let row: u64 = 0
+    for line in SHAPE_SHEET.lines() {
+        let squares = line.trim().split(" ")
+        shapes_are_readable(row < 3 && squares.len() == SHAPE_COUNT)
+        for shape in 0..SHAPE_COUNT {
+            shapes_are_readable(squares[shape].len() == 3)
+            for x in 0..3 {
+                let mark = squares[shape].byte(x)
+                shapes_are_readable(mark == '#' || mark == '.')
+                if mark == '#' { shapes[shape][0][row] |= 1u64 << x }
+            }
+        }
+        row += 1
+    }
+    shapes_are_readable(row == 3)
+    for shape in 0..SHAPE_COUNT {
+        for turn in 1..TURNS {
+            for y in 0..3 {
+                for x in 0..3 {
+                    // A quarter to the right: what was at the bottom left comes to the top left.
+                    if shapes[shape][turn - 1][2 - x] >> y & 1 == 1 { shapes[shape][turn][y] |= 1u64 << x }
+                }
+            }
+        }
+    }
+    shapes
+}
+
+priv fn shapes_are_readable(ok: bool) requires ok {}
+
+/// Whether a shape has a cell at `x`, `y` of its square.
+pub fn has_cell(shape: u8, turn: u8, x: i32, y: i32) -> bool {
+    if x < 0 || y < 0 || x >= BOX || y >= BOX { return false }
+    SHAPES[shape.to_u64()][turn.to_u64()][y.to_u64()] >> x.to_u64() & 1 == 1
+}
+
+/// The first row of its square that a shape takes when it comes in.
+priv fn first_row(shape: u8) -> i32 { if SHAPES[shape.to_u64()][0][0] == 0 { 1 } else { 0 } }

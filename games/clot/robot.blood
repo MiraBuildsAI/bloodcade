@@ -1,0 +1,100 @@
+/// A robot that dissolves hundreds of rows. It plays for tests and measurements.
+///
+/// It tries every place where the shape could land and takes the one that leaves the flattest clot
+/// with the fewest gaps. When the heart is full, it waits until a beat dissolves many rows at once.
+namespace clot
+
+/// A beat that dissolves this many rows is worth it. With less room left, any beat is.
+priv const GOOD_BEAT: u32 = 6
+/// The clot is too high from this many rows on.
+priv const HIGH_CLOT: u64 = 11
+
+/// The buttons to hold in the next step: one short press in every other step.
+priv fn robot_buttons(game: Game) -> u8 {
+    if !(game.phase is .Falling) || game.age % 2 == 1 { return 0 }
+    let goal = best_place(game)
+    if goal.turn != game.falling.turn { return kit.UP }
+    if goal.x != game.falling.x {
+        let direction = if goal.x < game.falling.x { kit.LEFT } else { kit.RIGHT }
+        let side = Falling { x: game.falling.x + (if direction == kit.LEFT { -1 } else { 1 }), ..game.falling }
+        return if has_room(game.taken, side) { direction } else { kit.DOWN }
+    }
+    if game.heart < HEART_ROWS { return kit.FIRE }
+    let (rows, height) = rows_after_beat(game.taken, landing_place(game.taken, game.falling))
+    if rows >= GOOD_BEAT || (height >= HIGH_CLOT && rows > 0) { kit.EXTRA } else { kit.FIRE }
+}
+
+priv fn best_place(game: Game) -> Falling {
+    let best = game.falling
+    let best_cost: i32 = std.i32.MAX
+    for turn in 0..TURNS {
+        for column in 0..=COLUMNS + 1 {
+            let place = Falling {
+                turn: turn.to_u8()
+                x: column.to_i32() - 1
+                y: game.falling.y
+                ..game.falling
+            }
+            if !has_room(game.taken, place) { continue }
+            let cost = cost_of(game.taken, landing_place(game.taken, place))
+            if cost < best_cost {
+                best = place
+                best_cost = cost
+            }
+        }
+    }
+    best
+}
+
+/// The rows with this shape in them.
+priv fn add_shape(taken: [u64; 18], place: Falling) -> [u64; 18] {
+    let rows: [u64; 18] = [0; 18]
+    for y in 0..ROWS { rows[y] = taken[y] }
+    for y in 0..BOX {
+        let row = place.y + y
+        if row >= 0 && row < ROWS.to_i32() { rows[row.to_u64()] |= row_bits(place, y) ?? 0 }
+    }
+    rows
+}
+
+/// How bad the clot is once this shape lies there: gaps are worst, then deep wells and height.
+priv fn cost_of(taken: [u64; 18], place: Falling) -> i32 {
+    let rows = add_shape(taken, place)
+    let cost: i32 = 0
+    let covered: u64 = 0
+    let walled: u64 = 0
+    for y in 0..ROWS {
+        let row = rows[y]
+        if row == FULL_ROW {
+            cost -= 30
+            continue
+        }
+        // Gaps with something above them, and how much lies on top.
+        cost += (covered & ~row).popcount().to_i32() * 40
+        // Every place where taken and free cells meet, sideways and downwards.
+        let edges = (row << 1 | 1 | 1 << 12) ^ (row | 1 << 11)
+        cost += (edges & 4095).popcount().to_i32() * 6
+        cost += (row & ~covered).popcount().to_i32() * (ROWS - y).to_i32() * 2
+        // Free cells between two taken ones.
+        let well = ~row & (row << 1 | 1) & (row >> 1 | 1024) & FULL_ROW
+        cost += (well & walled).popcount().to_i32() * 14
+        walled = well
+        covered |= row
+    }
+    if place.y < 0 { cost += 200 }
+    cost
+}
+
+/// How many rows a beat would dissolve with this shape in place, and how high the clot is before.
+priv fn rows_after_beat(taken: [u64; 18], place: Falling) -> (u32, u64) {
+    let rows = add_shape(taken, place)
+    let height: u64 = 0
+    for y in 0..ROWS { if rows[y] != 0 { height += 1 } }
+    let fewest: u32 = 18
+    for x in 0..COLUMNS {
+        let count: u32 = 0
+        for y in 0..ROWS { count += (rows[y] >> x & 1).to_u32() }
+        fewest = std.num.min(fewest, count)
+    }
+    (fewest, height)
+}

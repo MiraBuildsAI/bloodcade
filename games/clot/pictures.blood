@@ -1,0 +1,113 @@
+/// Every picture in Clot, as text, and the colors of the shapes. The letters are the colors in
+/// `kit/colors.blood`.
+namespace clot
+
+/// What the cells of a shape look like. Every shape has its own mark in its cells, so nobody has to
+/// tell them apart by color.
+@derive(Copy)
+priv struct Look { base: u8, light: u8, dark: u8, mark: Mark, ink: u8 }
+
+@derive(Copy)
+priv enum Mark {
+    /// A red blood cell with its dent.
+    Dent
+    Dot
+    Cross
+    Stripe
+    Plain
+}
+
+/// The looks of the shapes, in the order of `SHAPE_SHEET`.
+priv const LOOKS: [Look; 11] = [
+    Look { base: kit.BONE, light: kit.BONE, dark: kit.PEACH, mark: .Cross, ink: kit.CORAL }
+    Look { base: kit.GOLD, light: kit.BONE, dark: kit.CORAL, mark: .Plain, ink: 0 }
+    Look { base: kit.PEACH, light: kit.BONE, dark: kit.CORAL, mark: .Dent, ink: kit.CORAL }
+    Look { base: kit.CORAL, light: kit.PEACH, dark: kit.RED, mark: .Dent, ink: kit.RED }
+    Look { base: kit.RED, light: kit.CORAL, dark: kit.MAROON, mark: .Dent, ink: kit.MAROON }
+    Look { base: kit.BLUE, light: kit.BONE, dark: kit.DUSK, mark: .Dot, ink: kit.BONE }
+    Look { base: kit.GREEN, light: kit.BONE, dark: kit.BLUE, mark: .Stripe, ink: kit.BLUE }
+    Look { base: kit.BONE, light: kit.BONE, dark: kit.PEACH, mark: .Dot, ink: kit.RED }
+    Look { base: kit.CORAL, light: kit.PEACH, dark: kit.RED, mark: .Cross, ink: kit.PEACH }
+    Look { base: kit.RED, light: kit.CORAL, dark: kit.MAROON, mark: .Cross, ink: kit.CORAL }
+    Look { base: kit.GOLD, light: kit.BONE, dark: kit.CORAL, mark: .Stripe, ink: kit.CORAL }
+]
+
+/// The clot once it has dried and blocks the vessel.
+priv const DRY: Look = Look { base: kit.MAROON, light: kit.RED, dark: kit.DUSK, mark: .Plain, ink: 0 }
+
+/// The heart when it is full. It fills from below, two lines for each row.
+priv const HEART: kit.Picture = kit.picture("""
+    ...rrrrr...rrrrr...
+    ..rooooorrrrrrrrr..
+    .roppooorrrrrrrrrr.
+    roppoooorrrrrrrrrrm
+    ropooooorrrrrrrrrrm
+    rooooorrrrrrrrrrrrm
+    rooorrrrrrrrrrrrrmm
+    .rrrrrrrrrrrrrrrmm.
+    ..rrrrrrrrrrrrrmm..
+    ...rrrrrrrrrrrmm...
+    ....rrrrrrrrrmm....
+    .....rrrrrrrmm.....
+    ......rrrrrmm......
+    .......rrrmm.......
+    ........rmm........
+    .........m.........
+    """)
+
+/// The hero watches from the side. The face comes on top.
+priv const HERO: kit.Picture = kit.picture("""
+    .....r......
+    .....rr.....
+    ....rrr.....
+    ....rorr....
+    ...rroorr...
+    ..rroorrrr..
+    ..rorrrrrr..
+    .rrrrrrrrrr.
+    .rrrrrrrrrr.
+    .rrrrrrrrrm.
+    .mrrrrrrrmm.
+    ..mrrrrrmm..
+    ...mmmmmm...
+    """)
+
+/// One cell of the vessel's wall, two rows high, for the left side.
+priv const WALL: kit.Picture = kit.picture("""
+    ddddddd.
+    dmmmmmr.
+    dmmmmmmr
+    dmmmmmmr
+    dmmmmmmr
+    dmmrrmmr
+    dmrddrmr
+    dmrddrmr
+    dmrddrmr
+    dmmrrmmr
+    dmmmmmmr
+    dmmmmmmr
+    dmmmmmmr
+    dmmmmmmr
+    dmmmmmmr
+    dmmmmmmr
+    dmmmmmr.
+    ddddddd.
+    """)
+
+/// The small cell beside the score.
+priv const SCORE_ICON: kit.Picture = kit.picture("""
+    .oooooo.
+    oppooooo
+    opoooooo
+    ooorrooo
+    ooorrooo
+    ooooooor
+    oooooorr
+    .rrrrrr.
+    """)
+
+/// The clot in the menu's picture. Each letter is a shape, from `a` for the first one, and a capital
+/// has the eyes. The gap in the second and the third row has room for a shape.
+priv const COVER_ROWS: u64 = 6
+priv const COVER_COLUMNS: u64 = 16
+priv const COVER: [u8; 96] = b"...k.k.....jj...bBbkKkb...jJjdaAfFcCaABc.eEeadDdiffc..bCceggA.h.iI.kKk.aAGg..hHhjJj.dDd.eEe.bBb."

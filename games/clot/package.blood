@@ -1,0 +1,7 @@
+/// Clot: shapes of blood clot fall into a vessel, full rows dissolve, and a heartbeat shakes the
+/// rest down.
+Package {
+    name: "clot"
+    version: "0.1.0"
+    deps: [Dep { name: "kit", source: .Path { path: "../../kit" }, caps: [.Fs] }]
+}

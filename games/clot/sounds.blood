@@ -1,0 +1,87 @@
+/// Every sound in Clot, as text. See `kit/tune.blood` for how to read it.
+namespace clot
+
+priv fn game_sounds() -> Vec<kit.Tune> {
+    [
+        MOVE.clone()
+        TURN.clone()
+        LAND.clone()
+        DROP.clone()
+        ONE_ROW.clone()
+        TWO_ROWS.clone()
+        MANY_ROWS.clone()
+        BEAT.clone()
+        HEART_FULL.clone()
+        NOT_YET.clone()
+        FASTER.clone()
+        BLOCKED.clone()
+    ]
+}
+
+priv const MOVE: kit.Tune = kit.tune(22, [kit.part(.Flute, 34, "e4")])
+priv const TURN: kit.Tune = kit.tune(24, [kit.part(.Reed, 20, "e5 b5")])
+priv const LAND: kit.Tune = kit.tune(40, [kit.sliding_part(.Flute, 60, -5, "a2 e2")])
+priv const DROP: kit.Tune = kit.tune(40, [
+    kit.sliding_part(.Flute, 75, -9, "c3 g2")
+    kit.part(.Noise, 26, "c4 .")
+])
+/// Rows dissolve with a fizz, and a longer run the more there are.
+priv const ONE_ROW: kit.Tune = kit.tune(48, [
+    kit.part(.Reed, 32, "d5 f5 a5 -")
+    kit.part(.Noise, 14, "c7 c8 c7 c8")
+])
+priv const TWO_ROWS: kit.Tune = kit.tune(48, [
+    kit.part(.Reed, 34, "d5 f5 a5 d6 a5 d6 -")
+    kit.part(.Noise, 16, "c7 c8 c7 c8 c7 c8 .")
+])
+priv const MANY_ROWS: kit.Tune = kit.tune(52, [
+    kit.part(.Reed, 36, "d5 f5 a5 d6 f6 d6 f6 a6 - -")
+    kit.part(.Flute, 55, "d3 - a3 - d4 - a3 - d4 -")
+    kit.part(.Noise, 18, "c7 c8 c7 c8 c7 c8 c7 c8 . .")
+])
+/// Lub-dub.
+priv const BEAT: kit.Tune = kit.tune(70, [
+    kit.sliding_part(.Flute, 100, -12, "d3 - . c3 - -")
+    kit.part(.Noise, 30, "c3 . . c2 . .")
+])
+priv const HEART_FULL: kit.Tune = kit.tune(80, [kit.part(.Square, 22, ". . . a4 d5 f#5 a5 - d6 -")])
+priv const NOT_YET: kit.Tune = kit.tune(50, [kit.part(.Square, 20, "d3 c#3")])
+priv const FASTER: kit.Tune = kit.tune(60, [kit.part(.Square, 20, ". . . . . . a4 b4 c#5 e5")])
+priv const BLOCKED: kit.Tune = kit.tune(110, [
+    kit.sliding_part(.Square, 42, -3, "d4 c4 a#3 a3 - f3 - d3 - -")
+    kit.part(.Noise, 34, "c4 . c3 . . c3 . c2 - .")
+])
+
+/// A steady drift in a minor key over a heartbeat. The melody climbs, waits, and comes down again.
+priv const MUSIC: kit.Tune = kit.tune(125, [
+    kit.part(.Square, 11, """
+        d4 . f4 g4 | a4 - . . | c5 . a4 g4 | f4 - . . |
+        d4 . f4 g4 | a4 . c5 . | d5 - - . | . . . . |
+        d5 . c5 a4 | a#4 - . . | g4 . a4 a#4 | a4 - . . |
+        f4 . g4 a4 | g4 . e4 . | d4 - - . | . . . . |
+        a4 . a4 . | c5 - a4 . | g4 . g4 . | a#4 - g4 . |
+        f4 . f4 . | a4 - f4 . | e4 - g4 - | a4 - . . |
+        a4 . a4 . | d5 - c5 . | a#4 . a4 . | g4 - f4 . |
+        e4 . f4 . | g4 - e4 . | d4 - - - | - . . .
+        """)
+    kit.part(.Flute, 40, """
+        d2 . . d2 | . . a2 . | f2 . . f2 | . . c3 . |
+        d2 . . d2 | . . a2 . | a#2 . . a#2 | . . a2 . |
+        a#2 . . a#2 | . . f2 . | g2 . . g2 | . . d3 . |
+        a2 . . a2 | . . e2 . | d2 . . d2 | . . a2 . |
+        d2 . . d2 | . . a2 . | g2 . . g2 | . . d3 . |
+        f2 . . f2 | . . c3 . | a2 . . a2 | . . e2 . |
+        d2 . . d2 | . . a2 . | a#2 . . a#2 | . . f2 . |
+        a2 . . a2 | . . a2 . | d2 . . d2 | . . a2 .
+        """)
+    kit.part(.Noise, 6, """
+        c4 . . c4 | . . c7 . | c4 . . c4 | . . c7 . |
+        c4 . . c4 | . . c7 . | c4 . . c4 | . . c7 c7 |
+        c4 . . c4 | . . c7 . | c4 . . c4 | . . c7 . |
+        c4 . . c4 | . . c7 . | c4 . . c4 | c7 . c7 . |
+        c4 . . c4 | . . c7 . | c4 . . c4 | . . c7 . |
+        c4 . . c4 | . . c7 . | c4 . . c4 | . . c7 c7 |
+        c4 . . c4 | . . c7 . | c4 . . c4 | . . c7 . |
+        c4 . . c4 | . . c7 . | c4 . . c4 | c7 . c7 .
+        """)
+])
