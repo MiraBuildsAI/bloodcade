@@ -42,6 +42,50 @@ pub fn Swipe.finish(mut swipe: Swipe) -> bool {
     tapped
 }
 
+/// The furthest a finger can drag in one step, in the screen's pixels.
+pub const MAX_DRAG: i32 = 63
+/// How much further than the finger the dragged thing moves, so a thumb reaches both sides.
+priv const DRAG_REACH: f32 = 1.3
+/// No finger is this many pixels ahead of the game. More comes from a broken number.
+priv const DRAG_LIMIT: f32 = 300.0
+
+/// A finger that drags something sideways. The thing moves as the finger moves, wherever on the
+/// screen the finger is, so the hand never hides it.
+@derive(Copy)
+pub struct Drag {
+    priv x: f32
+    priv is_down: bool
+    /// How far it was dragged since the last step, with the parts of a pixel that are left over.
+    priv way: f32
+}
+
+pub fn Drag.new() -> Drag { Drag { x: 0.0, is_down: false, way: 0.0 } }
+
+/// A finger lands at `x`, in the screen's pixels.
+pub fn Drag.start(mut drag: Drag, x: f32) {
+    drag.x = x
+    drag.is_down = true
+}
+
+pub fn Drag.move_to(mut drag: Drag, x: f32) {
+    if !drag.is_down { return }
+    let way = drag.way + (x - drag.x) * DRAG_REACH
+    // Written so that a place that isn't a number changes nothing.
+    if way > -DRAG_LIMIT && way < DRAG_LIMIT {
+        drag.x = x
+        drag.way = way
+    }
+}
+
+pub fn Drag.finish(mut drag: Drag) { drag.is_down = false }
+
+/// How many whole pixels to move in this step. The rest waits for the next one.
+pub fn Drag.take_step(mut drag: Drag) -> i8 {
+    let whole = std.num.clamp(drag.way.to_i32(), -MAX_DRAG, MAX_DRAG)
+    drag.way -= whole.to_f32()
+    whole.to_i8()
+}
+
 /// The direction that `x`, `y` points in most, or 0 when it is shorter than `least`.
 pub fn main_direction(x: f32, y: f32, least: f32) -> u8 {
     let across = x.abs()
@@ -49,6 +93,14 @@ pub fn main_direction(x: f32, y: f32, least: f32) -> u8 {
     if across >= along && across >= least { return if x < 0.0 { LEFT } else { RIGHT } }
     if along > across && along >= least { return if y < 0.0 { UP } else { DOWN } }
     0
+}
+
+/// The direction of a thumb on the round pad, at `x`, `y` from its middle in parts of its radius.
+/// `pad` is the set of directions it has. On a pad without up, a thumb that slips above the middle
+/// still means left or right.
+pub fn pad_direction(x: f32, y: f32, pad: u8) -> u8 {
+    let is_missing = pad & (if y < 0.0 { UP } else { DOWN }) == 0
+    main_direction(x, if is_missing { 0.0 } else { y }, 0.2) & pad
 }
 
 /// The buttons down on a gamepad, from the browser's standard layout: `pressed` has one bit per

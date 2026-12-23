@@ -25,6 +25,57 @@ test "a nonsense place is no swipe" {
     assert swipe.move_to(0.0 / 0.0, 0.0 / 0.0) == 0
 }
 
+test "a drag moves by whole pixels and forgets nothing" {
+    let drag = Drag.new()
+    assert drag.take_step() == 0
+    drag.start(50.0)
+    let sum: i32 = 0
+    for i in 1..=100 {
+        drag.move_to(50.0 + i.to_f32() * 0.25)
+        let step = drag.take_step()
+        assert step >= 0 && step <= 1
+        sum += step.to_i32()
+    }
+    // 25 pixels of finger, times the reach.
+    assert sum == 32
+    drag.move_to(0.0)
+    drag.finish()
+    drag.move_to(500.0)
+    assert drag.take_step() == -63 && drag.take_step() == -34 && drag.take_step() == 0
+}
+
+test "a finger that lands somewhere else doesn't drag" {
+    let drag = Drag.new()
+    drag.start(10.0)
+    drag.finish()
+    drag.start(140.0)
+    assert drag.take_step() == 0
+    drag.move_to(139.0)
+    assert drag.take_step() == -1
+}
+
+test "a broken place drags nothing, and the finger goes on" {
+    let drag = Drag.new()
+    drag.start(10.0)
+    for broken in [0.0f32 / 0.0, 1.0 / 0.0, -1.0 / 0.0, 1.0e30] { drag.move_to(broken) }
+    assert drag.take_step() == 0
+    drag.move_to(20.0)
+    assert drag.take_step() == 13
+    drag.start(0.0f32 / 0.0)
+    drag.move_to(20.0)
+    assert drag.take_step() == 0
+}
+
+test "the round pad gives only the directions it has" {
+    assert pad_direction(0.0, -0.9, DIRECTIONS) == UP
+    assert pad_direction(0.1, 0.05, DIRECTIONS) == 0
+    let without_up = LEFT | RIGHT | DOWN
+    assert pad_direction(-0.3, -0.9, without_up) == LEFT
+    assert pad_direction(0.3, 0.9, without_up) == DOWN
+    assert pad_direction(0.0, -0.9, without_up) == 0
+    assert pad_direction(0.9, 0.1, 0) == 0
+}
+
 test "gamepad buttons and stick become the same buttons" {
     assert read_gamepad(1, 0.0, 0.0, 0) == FIRE
     assert read_gamepad(1 << 9 | 1 << 12, 0.0, 0.0, 0) == PAUSE | UP

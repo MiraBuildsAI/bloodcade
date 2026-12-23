@@ -32,6 +32,22 @@ test "a button stays down while any source holds it" {
     assert buttons.take_step() == 0
 }
 
+test "the pad and an action button count together, and let go one by one" {
+    let buttons = Buttons.new()
+    buttons.set(.Touch, LEFT)
+    buttons.press(.Action, UP, true)
+    assert buttons.take_step() == LEFT
+    assert buttons.take_step() == LEFT | UP
+    // The thumb slides on over the pad, and a finger swipes the way that is held.
+    buttons.set(.Touch, DOWN)
+    buttons.tap(.Finger, DOWN)
+    assert buttons.take_step() == DOWN | UP
+    buttons.press(.Action, UP, false)
+    assert buttons.take_step() == DOWN
+    buttons.set(.Touch, 0)
+    assert buttons.take_step() == 0
+}
+
 test "however wildly the buttons change, each step has one press at most and nothing sticks" (seed: u64) {
     let random = std.rand.seeded(seed)
     let buttons = Buttons.new()

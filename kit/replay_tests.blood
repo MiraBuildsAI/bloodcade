@@ -1,17 +1,19 @@
 namespace kit
 
-/// Records random button play and gives the replay with the buttons of every step.
-priv fn record(seed: u64, steps: u64) -> (Replay, Vec<u8>) {
+/// Records random button play with a finger that drags now and then, and gives the replay with the
+/// input of every step.
+priv fn record(seed: u64, steps: u64) -> (Replay, Vec<(u8, i8)>) {
     let random = std.rand.seeded(seed)
     let buttons = Buttons.new()
     let recorder = Recorder.new()
-    let held: Vec<u8> = []
+    let held: Vec<(u8, i8)> = []
     let chance = 1 + random.below(300)
     for _ in 0..steps {
         if random.below(chance) == 0 { buttons.set(.Keyboard, random.next().to_u8() & GAME_BUTTONS) }
         let now = buttons.take_step()
-        recorder.add_step(now)
-        held.push(now)
+        let drag = if random.below(chance) == 0 { random.below(127).to_i32() - MAX_DRAG } else { 0 }
+        recorder.add_step(now, drag.to_i8())
+        held.push((now, drag.to_i8()))
     }
     let replay = recorder.to_replay("vein", 7, random.next().to_u32())
     match move replay {
@@ -39,7 +41,10 @@ test "a replay read back presses the same buttons in the same steps" (seed: u64)
         assert again.seed == replay.seed && again.steps.to_u64() == held.len()
         assert again.game == "vein" && again.version == 7
         let reader = ReplayReader.new()
-        for step in 0..held.len() { assert reader.take_step(again) == held[step] }
+        for step in 0..held.len() {
+            assert reader.take_step(again) == held[step].0
+            assert reader.drag() == held[step].1
+        }
     }
 }
 
@@ -52,6 +57,19 @@ test "the text of a replay stays what it is" {
     let .Some(replay) = recorder.to_replay("vein", 1, 42) else { fail NotFound {} }
     // 8 is up after 1 step, 1608 is up again after 201 more, 2 is left in the same step.
     assert replay.to_str() == sign("bloodcade.vein.1.0000002a.203.IoyBC.")
+}
+
+test "a finger that drags is in the text too" {
+    let recorder = Recorder.new()
+    recorder.add_step(0, -1)
+    recorder.add_step(LEFT, 1)
+    recorder.add_step(LEFT)
+    recorder.add_step(LEFT, 63)
+    recorder.add_step(0, -63)
+    let .Some(replay) = recorder.to_replay("vein", 1, 42) else { fail NotFound {} }
+    // 6 and 1 is one to the left at once. 10 is left after 1 step, then 6 and 2 in the same step.
+    // 22 and 126 is 63 to the right after 2 steps, 10 is left up again after 1, then 6 and 125.
+    assert replay.to_str() == sign("bloodcade.vein.1.0000002a.5.GBKGCW-DKG9D.")
 }
 
 test "spaces and line breaks in a replay don't matter" {
@@ -84,7 +102,7 @@ test "changing any one letter of a replay is noticed" {
 test "a hostile replay with the right check letters is still refused" {
     let good: str = "bloodcade.vein.1.0000002a.203.IoyBC."
     assert replay_error(sign(good)).is_none()
-    let bad: [str; 18] = [
+    let bad: [str; 23] = [
         "bloodcade.vein.1.0000002a.0.."          // no steps
         "bloodcade.vein.1.0000002a.432001.."     // too many steps
         "bloodcade.vein.1.0000002a.99999999999.."
@@ -102,7 +120,12 @@ test "a hostile replay with the right check letters is still refused" {
         "bloodcade.vein.1.0000002a.202.IoyBC."   // a press after the end
         "bloodcade.vein.1.0000002a.203.AB."      // two presses in one step
         "bloodcade.vein.1.0000002a.203.AA."      // the same button twice in one step
-        "bloodcade.vein.1.0000002a.203.G."       // a button games don't have
+        "bloodcade.vein.1.0000002a.203.H."       // a button games don't have
+        "bloodcade.vein.1.0000002a.203.G."       // a drag without its length
+        "bloodcade.vein.1.0000002a.203.GA."      // a drag that goes nowhere
+        "bloodcade.vein.1.0000002a.203.G_D."     // a drag that is too long
+        "bloodcade.vein.1.0000002a.203.GBGB."    // two drags in one step
+        "bloodcade.vein.1.0000002a.203.GBB."     // a button after the drag of its step
     ]
     for body in bad { assert replay_error(sign(body)) == .Some(.Damaged) }
     assert replay_error("") == .Some(.NotAReplay)
@@ -139,7 +162,7 @@ test "random texts never do worse than an error" (seed: u64) {
 
 test "a game that is too long for a replay gives none" {
     let recorder = Recorder.new()
-    for i in 0u32..40_000 { recorder.add_step(if i % 2 == 0 { UP | RIGHT } else { LEFT }) }
+    for i in 0u32..60_000 { recorder.add_step(if i % 2 == 0 { UP | RIGHT } else { LEFT }) }
     assert recorder.keys.len() <= MAX_KEYS
     assert recorder.to_replay("vein", 1, 1).is_none()
     recorder.clear()

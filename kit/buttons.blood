@@ -31,6 +31,9 @@ pub struct Input {
     pub held: u8
     /// The button that went down in this step, or 0. There is never more than one.
     pub pressed: u8
+    /// How many of the screen's pixels a finger dragged to the right in this step, or to the left
+    /// below 0. Only a game that asks for it in `About.has_drag` gets any.
+    pub drag: i8 = 0
 }
 
 pub fn Input.is_held(input: Input, button: u8) -> bool { input.held & button != 0 }
@@ -39,7 +42,22 @@ pub fn Input.is_pressed(input: Input, button: u8) -> bool { input.pressed & butt
 
 /// Where a button press came from. A button is down while at least one of these holds it.
 @derive(Copy, Eq)
-pub enum Source { Keyboard, Touch, Gamepad }
+pub enum Source {
+    Keyboard
+    /// The round pad on a touch screen.
+    Touch
+    /// The big buttons beside the pad.
+    Action
+    /// Swipes and taps on the picture.
+    Finger
+    Gamepad
+}
+
+priv const SOURCES: u64 = 5
+
+priv fn place_of(source: Source) -> u64 {
+    match source { .Keyboard => 0, .Touch => 1, .Action => 2, .Finger => 3, .Gamepad => 4 }
+}
 
 /// Collects what the player does between two steps, and hands it out one press at a time.
 ///
@@ -47,7 +65,7 @@ pub enum Source { Keyboard, Touch, Gamepad }
 /// step, so that neither is lost and their order is kept.
 @derive(Copy)
 pub struct Buttons {
-    priv down: [u8; 3]
+    priv down: [u8; 5]
     priv waiting: [u8; 32]
     priv first: u64
     priv count: u64
@@ -55,20 +73,20 @@ pub struct Buttons {
 }
 
 pub fn Buttons.new() -> Buttons {
-    Buttons { down: [0; 3], waiting: [0; 32], first: 0, count: 0, held: 0 }
+    Buttons { down: [0; 5], waiting: [0; 32], first: 0, count: 0, held: 0 }
 }
 
 /// Every button `source` holds now, as a set.
 pub fn Buttons.set(mut buttons: Buttons, source: Source, down: u8) {
-    let place: u64 = match source { .Keyboard => 0, .Touch => 1, .Gamepad => 2 }
-    buttons.down[place] = down & ALL_BUTTONS
-    buttons.enqueue(buttons.down[0] | buttons.down[1] | buttons.down[2])
+    buttons.down[place_of(source)] = down & ALL_BUTTONS
+    let all: u8 = 0
+    for i in 0..SOURCES { all |= buttons.down[i] }
+    buttons.enqueue(all)
 }
 
 /// One button of `source` going down or up.
 pub fn Buttons.press(mut buttons: Buttons, source: Source, button: u8, is_down: bool) {
-    let place: u64 = match source { .Keyboard => 0, .Touch => 1, .Gamepad => 2 }
-    let before = buttons.down[place]
+    let before = buttons.down[place_of(source)]
     buttons.set(source, if is_down { before | button } else { before & ~button })
 }
 
@@ -93,7 +111,7 @@ priv fn Buttons.newest(buttons: Buttons) -> u8 {
 
 /// Lets go of everything and forgets what was waiting.
 pub fn Buttons.release_all(mut buttons: Buttons) {
-    buttons.down = [0; 3]
+    buttons.down = [0; 5]
     buttons.count = 0
     buttons.held = 0
 }
