@@ -1,0 +1,52 @@
+namespace kit
+
+priv const CHORD: Tune = tune(100, [part(.Square, 60, "a4 - . | c5"), part(.Noise, 40, "c3")])
+
+priv fn notes_error(text: str) -> Option<TuneError> { (try read_notes(text)).err() }
+
+test "notes are read with their place, length and pitch" {
+    let (notes, length) = read_notes("a4 - . | c5 f#3")?
+    assert length == 5 && notes.len() == 3
+    assert notes[0] == Note { at: 0, length: 2, pitch: 69 }
+    assert notes[1] == Note { at: 3, length: 1, pitch: 72 }
+    assert notes[2] == Note { at: 4, length: 1, pitch: 54 }
+}
+
+test "a wrong line of notes says what is wrong and where" {
+    assert notes_error("a4 h4") == .Some(.UnknownNote { place: 2 })
+    assert notes_error("a9") == .Some(.UnknownNote { place: 1 })
+    assert notes_error("a4 . -") == .Some(.NothingToHold { place: 3 })
+    assert notes_error("- a4") == .Some(.NothingToHold { place: 1 })
+    assert notes_error(" | ") == .Some(.Empty)
+    let long = ""
+    for _ in 0..MAX_NOTES + 1 { long.push(". ") }
+    assert notes_error(long) == .Some(.TooLong)
+}
+
+test "a tune makes sound at the right pitch, stays in range and ends in silence" {
+    let count = CHORD.sample_count(false)
+    assert count == 4 * 2400 + 1440
+    let samples: Vec<f32> = Vec.filled(count, 0.0)
+    let player = TunePlayer.new()
+    player.fill(CHORD, mut samples)
+    let loudest: f32 = 0.0
+    for sample in samples { loudest = std.num.max(loudest, sample.abs()) }
+    assert loudest > 0.2 && loudest <= 1.0
+    // The third place is silent once the ring of the held note is over.
+    for i in 6100u64..7200 { assert samples[i].abs() < 0.001 }
+    assert samples[count - 1].abs() < 0.001
+    // `a4` crosses zero upwards 440 times a second. The noise is over by the second place.
+    let crossings: u32 = 0
+    for i in 2400..4200 { if samples[i - 1] <= 0.0 && samples[i] > 0.0 { crossings += 1 } }
+    assert crossings >= 32 && crossings <= 34
+}
+
+test "filling in pieces gives the same samples as filling at once" {
+    let whole: Vec<f32> = Vec.filled(9000, 0.0)
+    let pieces: Vec<f32> = Vec.filled(9000, 0.0)
+    let one = TunePlayer.new()
+    one.fill(CHORD, mut whole)
+    let other = TunePlayer.new()
+    for i in 0..9 { other.fill(CHORD, mut pieces.items.slice_mut(i * 1000, (i + 1) * 1000)) }
+    assert whole == pieces
+}

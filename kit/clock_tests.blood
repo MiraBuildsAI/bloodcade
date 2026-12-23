@@ -1,0 +1,41 @@
+namespace kit
+
+test "a 60 Hz screen gets one step a frame, even when its frames are uneven" {
+    let clock = Clock.new()
+    let random = std.rand.seeded(1)
+    assert clock.steps_at(1000.0) == 0
+    for i in 1..2000 {
+        let uneven = random.unit() * 6.0 - 3.0
+        assert clock.steps_at(1000.0 + i.to_f64() * 1000.0 / 60.0 + uneven) == 1
+    }
+}
+
+test "any screen gets 60 steps a second" {
+    let rates: [u64; 6] = [30, 50, 60, 75, 144, 240]
+    for rate in rates {
+        let clock = Clock.new()
+        let steps: u32 = clock.steps_at(5.0)
+        for i in 1..=rate * 10 { steps += clock.steps_at(5.0 + i.to_f64() * 1000.0 / rate.to_f64()) }
+        assert steps >= 599 && steps <= 601
+    }
+}
+
+test "a long gap doesn't make the game rush" {
+    let clock = Clock.new()
+    let _ = clock.steps_at(0.0)
+    assert clock.steps_at(60000.0) == MAX_STEPS_PER_FRAME
+    assert clock.steps_at(60016.7) == 1
+    clock.resume()
+    assert clock.steps_at(900000.0) == 0
+    assert clock.steps_at(900016.7) == 1
+}
+
+test "a broken time does nothing" {
+    let clock = Clock.new()
+    let _ = clock.steps_at(100.0)
+    assert clock.steps_at(0.0 / 0.0) == 0
+    assert clock.steps_at(-5.0) == 0
+    assert clock.steps_at(1.0e300) == 0
+    assert clock.steps_at(50.0) == 0
+    assert clock.steps_at(66.7) == 1
+}

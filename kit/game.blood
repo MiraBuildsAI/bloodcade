@@ -1,0 +1,127 @@
+/// What a game is, and one round of it.
+namespace kit
+
+/// What the page needs to know about a game.
+pub struct About {
+    /// Its short name in replays and saved scores: small letters only, and never changed.
+    pub id: str
+    pub title: str
+    /// One line for the menu.
+    pub summary: str
+    /// How to play, for the page and for screen readers.
+    pub help: str
+    /// The version of its rules. A change that could make an old replay go differently needs the
+    /// next number.
+    pub version: u32
+    /// Which buttons it uses, so the page shows only those on a touch screen.
+    pub buttons: u8
+}
+
+/// How to draw, which never changes the game itself.
+@derive(Copy)
+pub struct View {
+    /// The best score so far, to show beside this one.
+    pub best: u32
+    /// Less movement, for players who asked their system for that.
+    pub is_calm: bool
+}
+
+/// A game is plain code: it starts from a seed, moves on by one step at a time, and can be drawn at
+/// any moment. It never asks for the time, the network or real chance, so the same seed and the same
+/// buttons always give the same game.
+pub trait Game {
+    fn about() -> About;
+    /// The sounds that `Stage.play` can ask for, by their place in this list.
+    fn sounds() -> Vec<Tune>;
+    /// The music that repeats while playing.
+    fn music() -> Tune;
+    fn start(seed: u32) -> Self;
+    /// Moves on by 1/60 second.
+    fn step(mut game: Self, input: Input, mut stage: Stage);
+    fn draw(game: Self, stage: Stage, view: View, mut screen: Screen);
+    /// The moving picture in the menu. `tick` counts steps.
+    fn draw_cover(tick: u32, mut screen: Screen);
+    /// Adds everything that decides what happens next, to compare two games.
+    fn add_to_hash(game: Self, mut hash: Hash);
+}
+
+/// One game from its start to its end, written down as it goes.
+pub struct Round<G> {
+    priv game: G
+    priv stage: Stage
+    priv recorder: Recorder
+    priv seed: u32
+    priv held: u8
+}
+
+pub fn start_round<G: Game>(seed: u32) -> Round<G> {
+    Round { game: Game.start(seed), stage: Stage.new(seed), recorder: Recorder.new(), seed, held: 0 }
+}
+
+/// Starts over in the same memory.
+pub fn Round.restart<G: Game>(mut round: Round<G>, seed: u32) {
+    round.game = Game.start(seed)
+    round.stage = Stage.new(seed)
+    round.recorder.clear()
+    round.seed = seed
+    round.held = 0
+}
+
+/// Moves on by one step with these buttons down. After the end only the effects still move.
+pub fn Round.step<G: Game>(mut round: Round<G>, held: u8) {
+    begin_step(mut round.stage)
+    if round.stage.is_over() { return }
+    let down = held & GAME_BUTTONS
+    round.recorder.add_step(down)
+    let input = Input { held: down, pressed: down & ~round.held }
+    round.held = down
+    round.game.step(input, mut round.stage)
+}
+
+pub fn Round.draw<G: Game>(round: Round<G>, view: View, mut screen: Screen) {
+    let still: (i32, i32) = (0, 0)
+    let (x, y) = if view.is_calm { still } else { shake_offset(round.stage) }
+    screen.clear(INK)
+    screen.shift(x, y)
+    Game.draw(round.game, round.stage, view, mut screen)
+    draw_effects(round.stage, view.is_calm, mut screen)
+    screen.shift(0, 0)
+}
+
+pub fn Round.stage<G: Game>(round: Round<G>) -> view Stage { round.stage }
+
+/// The game itself, for a test or a robot to look at.
+pub fn Round.game<G: Game>(round: Round<G>) -> view G { round.game }
+
+/// A number that stands for everything that decides what happens next.
+pub fn Round.hash<G: Game>(round: Round<G>) -> u64 {
+    let hash = Hash.new()
+    hash.add(round.held.to_u64())
+    hash_stage(round.stage, mut hash)
+    round.game.add_to_hash(mut hash)
+    hash.value()
+}
+
+/// The round so far as a replay, or `.None` when it was too long.
+pub fn Round.to_replay<G: Game>(round: Round<G>) -> Option<Replay> {
+    let about = game_about<G>()
+    round.recorder.to_replay(about.id, about.version, round.seed)
+}
+
+priv fn game_about<G: Game>() -> About { G.about() }
+
+/// Plays a whole replay without a screen and gives its score. It fails when the replay is for
+/// another version, or doesn't end where it says.
+pub fn check_replay<G: Game>(replay: Replay) -> u32 fails { ReplayError } {
+    if game_about<G>().version != replay.version { fail .OtherVersion }
+    let round: Round<G> = start_round(replay.seed)
+    let reader = ReplayReader.new()
+    for step in 1..=replay.steps {
+        round.step(reader.take_step(replay))
+        if round.stage.is_over() {
+            if step != replay.steps { fail .WrongEnd }
+            return round.stage.score
+        }
+    }
+    fail .WrongEnd
+}

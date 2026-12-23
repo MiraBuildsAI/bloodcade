@@ -1,0 +1,82 @@
+/// Turns fingers and gamepad sticks into the same buttons a keyboard has.
+namespace kit
+
+/// How far a finger has to move to count as a swipe, in the page's own pixels.
+pub const SWIPE_DISTANCE: f32 = 22.0
+
+/// One finger on the picture. Each swipe is a press of that direction, and a finger that stays down
+/// can swipe again and again: down, then left, without lifting.
+@derive(Copy)
+pub struct Swipe {
+    priv x: f32
+    priv y: f32
+    priv is_down: bool
+    priv has_moved: bool
+}
+
+pub fn Swipe.new() -> Swipe { Swipe { x: 0.0, y: 0.0, is_down: false, has_moved: false } }
+
+pub fn Swipe.start(mut swipe: Swipe, x: f32, y: f32) {
+    swipe.x = x
+    swipe.y = y
+    swipe.is_down = true
+    swipe.has_moved = false
+}
+
+/// The direction swiped by moving to `x`, `y`, or 0 when it isn't far enough yet.
+pub fn Swipe.move_to(mut swipe: Swipe, x: f32, y: f32) -> u8 {
+    if !swipe.is_down { return 0 }
+    let direction = main_direction(x - swipe.x, y - swipe.y, SWIPE_DISTANCE)
+    if direction != 0 {
+        swipe.x = x
+        swipe.y = y
+        swipe.has_moved = true
+    }
+    direction
+}
+
+/// Lifts the finger. True when it was only a tap.
+pub fn Swipe.finish(mut swipe: Swipe) -> bool {
+    let tapped = swipe.is_down && !swipe.has_moved
+    swipe.is_down = false
+    tapped
+}
+
+/// The direction that `x`, `y` points in most, or 0 when it is shorter than `least`.
+pub fn main_direction(x: f32, y: f32, least: f32) -> u8 {
+    let across = x.abs()
+    let along = y.abs()
+    if across >= along && across >= least { return if x < 0.0 { LEFT } else { RIGHT } }
+    if along > across && along >= least { return if y < 0.0 { UP } else { DOWN } }
+    0
+}
+
+/// The buttons down on a gamepad, from the browser's standard layout: `pressed` has one bit per
+/// button, and `x`, `y` is the left stick. `before` is the last answer. A stick has to go further to
+/// start a direction than to keep it, so it doesn't flicker.
+pub fn read_gamepad(pressed: u32, x: f32, y: f32, before: u8) -> u8 {
+    let down: u8 = 0
+    for i in 0..GAMEPAD.len() {
+        if pressed >> GAMEPAD[i].number & 1 == 1 { down |= GAMEPAD[i].button }
+    }
+    if down & DIRECTIONS == 0 {
+        down |= main_direction(x, y, if before & DIRECTIONS == 0 { 0.55 } else { 0.35 })
+    }
+    down
+}
+
+/// One button of the browser's standard gamepad.
+@derive(Copy)
+priv struct GamepadButton { number: u32, button: u8 }
+
+priv const GAMEPAD: [GamepadButton; 9] = [
+    GamepadButton { number: 0, button: FIRE }
+    GamepadButton { number: 1, button: EXTRA }
+    GamepadButton { number: 2, button: EXTRA }
+    GamepadButton { number: 3, button: FIRE }
+    GamepadButton { number: 9, button: PAUSE }
+    GamepadButton { number: 12, button: UP }
+    GamepadButton { number: 13, button: DOWN }
+    GamepadButton { number: 14, button: LEFT }
+    GamepadButton { number: 15, button: RIGHT }
+]

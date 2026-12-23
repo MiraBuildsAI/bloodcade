@@ -1,0 +1,118 @@
+namespace kit
+
+priv const CORNER: Picture = picture("""
+    rw.
+    .y.
+    """)
+
+/// The screen as text around a place, to compare with a drawing.
+priv fn read_back(screen: Screen, x: i32, y: i32, width: i32, height: i32) -> str {
+    let letters: str = ".kdmropwybg"
+    let text: str = ""
+    for row in 0..height {
+        for column in 0..width {
+            let place = screen.color_at(x + column, y + row).to_u64()
+            let letter: view str = letters[place..place + 1]
+            text.push(letter)
+        }
+        text.push("/")
+    }
+    text
+}
+
+test "a new screen is dark" {
+    let screen = Screen.new()
+    assert read_back(screen, 0, 0, 3, 2) == "kkk/kkk/"
+    assert screen.color_at(-1, 0) == CLEAR && screen.color_at(0, HEIGHT) == CLEAR
+}
+
+test "pictures keep what is behind their see-through pixels, and flip both ways" {
+    let screen = Screen.new()
+    screen.picture(CORNER, 2, 3)
+    assert read_back(screen, 1, 3, 4, 2) == "krwk/kkyk/"
+    screen.clear(INK)
+    screen.picture_flipped(CORNER, 2, 3, .Sideways)
+    assert read_back(screen, 1, 3, 4, 2) == "kkwr/kkyk/"
+    screen.clear(INK)
+    screen.picture_flipped(CORNER, 2, 3, .UpsideDown)
+    assert read_back(screen, 1, 3, 4, 2) == "kkyk/krwk/"
+    screen.clear(INK)
+    screen.shape(CORNER, 2, 3, BLUE)
+    assert read_back(screen, 1, 3, 4, 2) == "kbbk/kkbk/"
+}
+
+test "drawing over an edge keeps only the part on the screen" {
+    let screen = Screen.new()
+    screen.picture(CORNER, -1, -1)
+    assert read_back(screen, 0, 0, 3, 2) == "ykk/kkk/"
+    screen.picture(CORNER, WIDTH - 1, HEIGHT - 1)
+    assert read_back(screen, WIDTH - 2, HEIGHT - 1, 2, 1) == "kr/"
+    screen.rect(GREEN, WIDTH - 2, -5, 10, 6)
+    assert read_back(screen, WIDTH - 3, 0, 3, 2) == "kgg/kkk/"
+    assert read_back(screen, 0, 1, 2, 1) == "kk/"
+}
+
+test "extreme places and sizes draw nothing or everything, and never stop the game" {
+    let screen = Screen.new()
+    let before = screen.hash()
+    let far: [i32; 4] = [std.i32.MIN, std.i32.MAX, -5000, 5000]
+    for x in far {
+        for y in far {
+            screen.shift(x, y)
+            screen.picture(CORNER, x, y)
+            screen.text("A", 5000, y, RED)
+            screen.shift(0, 0)
+        }
+    }
+    assert screen.hash() == before
+    screen.rect(RED, std.i32.MIN, std.i32.MIN, std.i32.MAX, std.i32.MAX)
+    screen.rect(RED, 0, 0, -4, 4)
+    assert screen.hash() == before
+    screen.rect(RED, -5, -5, std.i32.MAX, std.i32.MAX)
+    screen.shift(3, 3)
+    assert screen.color_at(0, 0) == RED && screen.color_at(WIDTH - 1, HEIGHT - 1) == RED
+}
+
+test "a shift moves everything drawn after it" {
+    let screen = Screen.new()
+    screen.shift(1, 2)
+    screen.picture(CORNER, 0, 0)
+    screen.shift(0, 0)
+    assert read_back(screen, 0, 2, 4, 2) == "krwk/kkyk/"
+}
+
+test "text is as wide as it says" {
+    let screen = Screen.new()
+    screen.text("Ill", 0, 0, BONE)
+    assert read_back(screen, 0, 0, 14, 7) ==
+        "wwkwwkkkkwwkkk/wwkwwkkkkwwkkk/wwkwwkkkkwwkkk/wwkwwkkkkwwkkk/wwkwwkkkkwwkkk/wwkwwkkkkwwkkk/wwkwwwwwkwwwww/"
+    assert text_width("Ill") == 14
+    assert text_width("") == 0
+    // A letter without a picture is a box, so it's noticed.
+    screen.clear(INK)
+    screen.text("#", 0, 0, BONE)
+    assert read_back(screen, 0, 6, 6, 1) == "wwwwwk/"
+}
+
+test "every letter, digit and mark a game may use is in the font" {
+    for letter in b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcxyz0123456789.,:!?-+'/()*<>^ " {
+        assert find_letter(letter).is_some()
+    }
+    assert find_letter('#').is_none() && find_letter('\n').is_none() && find_letter(200).is_none()
+}
+
+test "colors reach the canvas as red, green, blue, solid" {
+    let screen = Screen.new()
+    screen.dot(CORAL, 1, 0)
+    let canvas: Vec<u32> = Vec.filled(PIXEL_COUNT, 0u32)
+    screen.to_canvas(mut canvas)
+    assert canvas[1] == 0xff5f_5aff
+    assert canvas[0] == 0xff0b_0712
+}
+
+test "a dimmed screen is darker everywhere" {
+    let screen = Screen.new()
+    screen.rect(BONE, 0, 0, 10, 10)
+    screen.dim()
+    assert screen.color_at(0, 0) == MAROON && screen.color_at(20, 20) == INK
+}

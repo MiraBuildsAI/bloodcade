@@ -1,0 +1,71 @@
+/// Pictures written as text: one line per row, one letter per pixel, using the letters in
+/// `colors.blood`. Spaces around a row don't count.
+///
+///     pub const CELL: kit.Picture = kit.picture("""
+///         .rr.
+///         rorr
+///         .rr.
+///         """)
+///
+/// As a `const` it is read once, while compiling. A wrong letter or an uneven row then stops the
+/// build with the name of the const.
+namespace kit
+
+/// The most pixels a picture may be wide or high.
+pub const MAX_PICTURE_SIDE: u64 = 192
+
+/// Pixels ready to draw, row by row. Each byte is a color, and `CLEAR` is see-through.
+pub struct Picture {
+    pub width: u32
+    pub height: u32
+    pub pixels: Vec<u8>
+}
+
+/// What's wrong with a picture's text. Rows and columns count from 1.
+@derive(Copy, Eq, Show)
+pub enum PictureError {
+    /// There is no pixel in it.
+    Empty
+    /// A row is longer or shorter than the first one.
+    UnevenRow { row: u64 }
+    /// A letter that no color has.
+    UnknownLetter { row: u64, column: u64 }
+    /// Wider or higher than `MAX_PICTURE_SIDE`.
+    TooBig
+}
+
+/// Reads a picture, or says what's wrong with it and where.
+pub fn read_picture(text: str) -> Picture fails { PictureError } {
+    let pixels: Vec<u8> = []
+    let width: u64 = 0
+    let height: u64 = 0
+    for line in text.lines() {
+        let row = line.trim()
+        if row.is_empty() { continue }
+        height += 1
+        if height == 1 { width = row.len() }
+        if row.len() != width { fail .UnevenRow { row: height } }
+        if width > MAX_PICTURE_SIDE || height > MAX_PICTURE_SIDE { fail .TooBig }
+        for column in 0..width {
+            let .Some(color) = find_color(row.byte(column)) else {
+                fail .UnknownLetter { row: height, column: column + 1 }
+            }
+            pixels.push(color)
+        }
+    }
+    if pixels.is_empty() { fail .Empty }
+    Picture { width: width.to_u32(), height: height.to_u32(), pixels }
+}
+
+/// Reads a picture that is part of the program, so it stops if the text is wrong. In a `const` it
+/// stops the build.
+pub fn picture(text: str) -> Picture {
+    let read = try read_picture(text)
+    picture_is_readable(read.is_ok())
+    match move read {
+        .Ok(art) => move art
+        .Err(_) => Picture { width: 0, height: 0, pixels: [] }
+    }
+}
+
+priv fn picture_is_readable(ok: bool) requires ok {}

@@ -1,0 +1,169 @@
+/// What a game can do besides drawing: keep score, play sounds, throw sparks, shake the screen, and
+/// end. The kit keeps all of it moving, so a game only says when something happens.
+namespace kit
+
+/// A sound's place in the game's own list is a number below this.
+pub const MAX_SOUNDS: u32 = 32
+
+/// Sparks move in sixteenths of a pixel.
+pub const SPARK_UNIT: i32 = 16
+priv const MAX_SPARKS: u64 = 64
+priv const MAX_RISING: u64 = 4
+priv const SPARK_LIFE: u8 = 32
+priv const RISING_LIFE: u8 = 45
+
+/// How the game stands.
+@derive(Copy, Eq, Show)
+pub enum Outcome { Playing, Lost, Won }
+
+@derive(Copy)
+priv struct Spark { x: i32 = 0, y: i32 = 0, dx: i32 = 0, dy: i32 = 0, life: u8 = 0, color: u8 = 0 }
+
+/// Points that float up from where they were won.
+@derive(Copy)
+priv struct Rising { points: u32 = 0, x: i32 = 0, y: i32 = 0, life: u8 = 0 }
+
+pub struct Stage {
+    pub score: u32
+    priv outcome: Outcome
+    priv sounds: u32
+    priv shaking: u32
+    priv sparks: [Spark; 64]
+    priv next_spark: u64
+    priv rising: [Rising; 4]
+    priv next_rising: u64
+    /// Only for effects. A game has its own random numbers, so sparks can't change what happens.
+    priv random: std.rand.Rng
+}
+
+pub fn Stage.new(seed: u32) -> Stage {
+    Stage {
+        score: 0
+        outcome: .Playing
+        sounds: 0
+        shaking: 0
+        sparks: [Spark {}; 64]
+        next_spark: 0
+        rising: [Rising {}; 4]
+        next_rising: 0
+        random: std.rand.seeded(seed.to_u64() ^ 0x5bab_5000_0000)
+    }
+}
+
+/// Ends the game. Nothing happens after this step.
+pub fn Stage.finish(mut stage: Stage, won: bool) {
+    stage.outcome = if won { .Won } else { .Lost }
+}
+
+pub fn Stage.outcome(stage: Stage) -> Outcome { stage.outcome }
+
+pub fn Stage.is_over(stage: Stage) -> bool { !(stage.outcome is .Playing) }
+
+/// Plays a sound from the game's list in this step.
+pub fn Stage.play(mut stage: Stage, sound: u32) requires sound < 32 {
+    stage.sounds |= 1 << sound
+}
+
+/// The sounds that start in this step, one bit for each.
+pub fn Stage.sounds(stage: Stage) -> u32 { stage.sounds }
+
+/// Shakes the screen for this many steps, harder at the start.
+pub fn Stage.shake(mut stage: Stage, steps: u32) {
+    if steps > stage.shaking { stage.shaking = if steps > 60 { 60 } else { steps } }
+}
+
+/// Throws `count` sparks in every direction from a place on the screen.
+pub fn Stage.burst(mut stage: Stage, x: i32, y: i32, color: u8, count: u32) {
+    for _ in 0..count {
+        let speed = 40 - stage.random.below(20).to_i32()
+        let dx = stage.random.below(33).to_i32() - 16
+        let dy = stage.random.below(33).to_i32() - 16
+        let spark = Spark {
+            x: in_reach(x) * SPARK_UNIT
+            y: in_reach(y) * SPARK_UNIT
+            dx: dx * speed / 32
+            dy: dy * speed / 32
+            life: SPARK_LIFE - stage.random.below(12).to_u8()
+            color
+        }
+        stage.sparks[stage.next_spark] = spark
+        stage.next_spark = (stage.next_spark + 1) % MAX_SPARKS
+    }
+}
+
+/// Lets points float up from a place on the screen.
+pub fn Stage.show_points(mut stage: Stage, points: u32, x: i32, y: i32) {
+    stage.rising[stage.next_rising] = Rising { points, x: in_reach(x), y: in_reach(y), life: RISING_LIFE }
+    stage.next_rising = (stage.next_rising + 1) % MAX_RISING
+}
+
+/// Keeps effects near the screen, so their sums always fit.
+priv fn in_reach(place: i32) -> i32 { std.num.clamp(place, -1000, 1000) }
+
+/// Gets ready for a step: the last step's sounds are done, and the effects move on.
+priv fn begin_step(mut stage: Stage) {
+    stage.sounds = 0
+    if stage.shaking > 0 { stage.shaking -= 1 }
+    for spark in mut stage.sparks {
+        if spark.life > 0 {
+            spark.life -= 1
+            spark.x += spark.dx
+            spark.y += spark.dy
+            // The blood slows them down.
+            spark.dx -= spark.dx / 12
+            spark.dy -= spark.dy / 12
+        }
+    }
+    for rising in mut stage.rising {
+        if rising.life > 0 { rising.life -= 1 }
+    }
+}
+
+/// How far the screen is pushed aside by shaking.
+priv fn shake_offset(stage: Stage) -> (i32, i32) {
+    let strength = ((stage.shaking + 5) / 6).to_i32()
+    let reach = if strength > 3 { 3 } else { strength }
+    match stage.shaking % 4 {
+        0 => (0, 0 - reach)
+        1 => (reach, 0)
+        2 => (0, reach)
+        _ => (0 - reach, 0)
+    }
+}
+
+priv fn draw_effects(stage: Stage, is_calm: bool, mut screen: Screen) {
+    if !is_calm {
+        for spark in stage.sparks {
+            if spark.life > 0 {
+                let size = if spark.life > 12 { 2 } else { 1 }
+                let color = if spark.life > 6 { spark.color } else { MAROON }
+                screen.rect(color, spark.x / SPARK_UNIT, spark.y / SPARK_UNIT, size, size)
+            }
+        }
+    }
+    for rising in stage.rising {
+        if rising.life > 0 {
+            let text = "+${rising.points}"
+            let height = if is_calm { 0 } else { (RISING_LIFE - rising.life).to_i32() / 3 }
+            let color = if rising.life > 10 { BONE } else { CORAL }
+            screen.text(text, rising.x - text_width(text) / 2, rising.y - height, color)
+        }
+    }
+}
+
+priv fn hash_stage(stage: Stage, mut hash: Hash) {
+    hash.add(stage.score.to_u64())
+    hash.add(match stage.outcome { .Playing => 0, .Lost => 1, .Won => 2 })
+    hash.add(stage.sounds.to_u64())
+    hash.add(stage.shaking.to_u64())
+    for spark in stage.sparks {
+        if spark.life > 0 {
+            hash.add(spark.x.to_u32().to_u64() << 32 | spark.y.to_u32().to_u64())
+            hash.add(spark.dx.to_u32().to_u64() << 32 | spark.dy.to_u32().to_u64())
+            hash.add(spark.life.to_u64() << 8 | spark.color.to_u64())
+        }
+    }
+    for rising in stage.rising {
+        hash.add(rising.points.to_u64() << 8 | rising.life.to_u64())
+    }
+}

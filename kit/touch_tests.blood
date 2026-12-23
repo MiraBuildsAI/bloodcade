@@ -1,0 +1,39 @@
+namespace kit
+
+test "one finger can swipe twice without lifting" {
+    let swipe = Swipe.new()
+    swipe.start(100.0, 100.0)
+    assert swipe.move_to(105.0, 90.0) == 0
+    assert swipe.move_to(106.0, 70.0) == UP
+    assert swipe.move_to(90.0, 66.0) == 0
+    assert swipe.move_to(80.0, 65.0) == LEFT
+    assert !swipe.finish()
+}
+
+test "a tap is a finger that hardly moves" {
+    let swipe = Swipe.new()
+    swipe.start(10.0, 10.0)
+    assert swipe.move_to(14.0, 8.0) == 0
+    assert swipe.finish()
+    assert !swipe.finish()
+    assert swipe.move_to(500.0, 8.0) == 0
+}
+
+test "a nonsense place is no swipe" {
+    let swipe = Swipe.new()
+    swipe.start(0.0, 0.0)
+    assert swipe.move_to(0.0 / 0.0, 0.0 / 0.0) == 0
+}
+
+test "gamepad buttons and stick become the same buttons" {
+    assert read_gamepad(1, 0.0, 0.0, 0) == FIRE
+    assert read_gamepad(1 << 9 | 1 << 12, 0.0, 0.0, 0) == PAUSE | UP
+    assert read_gamepad(0, 0.9, 0.2, 0) == RIGHT
+    assert read_gamepad(0, -0.1, -0.7, 0) == UP
+    // The buttons win over the stick.
+    assert read_gamepad(1 << 14, 0.9, 0.0, 0) == LEFT
+    // It takes more to start than to keep going.
+    assert read_gamepad(0, 0.4, 0.0, 0) == 0
+    assert read_gamepad(0, 0.4, 0.0, RIGHT) == RIGHT
+    assert read_gamepad(std.u32.MAX, 0.0 / 0.0, 9.0, 0) == GAME_BUTTONS | PAUSE
+}

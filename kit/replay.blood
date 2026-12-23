@@ -1,0 +1,285 @@
+/// A whole game as one short line of text: which game, which version of its rules, the seed, how
+/// many steps it took, and every button that went up or down.
+///
+///     bloodcade.vein.1.0000002a.1234.KQhC4gBx.k3Jq9w
+///
+/// Anyone can type or change such a text, so reading one trusts nothing: the length is limited
+/// first, each part has one valid spelling, and it always ends in a replay or an error.
+///
+/// Each change of a button is the number `8 * steps since the last change + button`, written in
+/// base 64 with five bits per letter, lowest first. The sixth bit says that more letters follow.
+namespace kit
+
+/// A longer text is refused without looking at it.
+pub const MAX_REPLAY_TEXT: u64 = 70_000
+/// The longest game a replay can hold: two hours.
+pub const MAX_REPLAY_STEPS: u32 = 432_000
+/// The most letters the button changes may take. That's more than eight changes a second for the
+/// whole two hours.
+priv const MAX_KEYS: u64 = 65_536
+/// The most letters the changes of one step can take: seven buttons, six letters each.
+priv const MAX_KEYS_PER_STEP: u64 = 42
+
+priv const REPLAY_NAME: str = "bloodcade"
+priv const CHECK_LENGTH: u64 = 6
+priv const ALPHABET: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+priv const NO_DIGIT: u8 = 255
+/// The value of each letter in `ALPHABET`.
+priv const DIGITS: [u8; 256] = read_digits()
+
+pub struct Replay {
+    /// The game's short name.
+    pub game: str
+    /// The version of the game's rules.
+    pub version: u32
+    pub seed: u32
+    /// How many steps the game took. It ended in the last one.
+    pub steps: u32
+    priv keys: Vec<u8>
+}
+
+/// Why a text isn't a replay we can play.
+@derive(Copy, Eq, Show)
+pub enum ReplayError {
+    /// It doesn't look like a replay at all.
+    NotAReplay
+    /// Longer than any real one.
+    TooLong
+    /// It's a replay, but something in it was changed or lost.
+    Damaged
+    /// There is no such game here.
+    UnknownGame
+    /// It was made with other rules, so it would go differently now.
+    OtherVersion
+    /// The game doesn't end where the replay says it does.
+    WrongEnd
+}
+
+/// Says what's wrong, for the player.
+pub fn ReplayError.to_str(error: ReplayError) -> str {
+    match error {
+        .NotAReplay => "This isn't a replay. It should start with \"bloodcade.\""
+        .TooLong => "This text is too long to be a replay."
+        .Damaged => "This replay is damaged. Please copy the whole text again."
+        .UnknownGame => "This replay is for a game that isn't here."
+        .OtherVersion => "This replay is from another version of the game."
+        .WrongEnd => "This replay doesn't fit its game: it ends in the wrong place."
+    }
+}
+
+/// Reads a replay. Spaces and line breaks don't matter, since sending a text can add them.
+pub fn read_replay(text: str) -> Replay fails { ReplayError } {
+    if text.len() > MAX_REPLAY_TEXT { fail .TooLong }
+    let packed = std.bytes.Bytes.with_capacity(text.len())
+    for i in 0..text.len() {
+        let letter = text.byte(i)
+        if letter != ' ' && letter != '\n' && letter != '\r' && letter != '\t' { packed.push_byte(letter) }
+    }
+    let clean = try { packed.to_str()? } catch { _ => fail .NotAReplay }
+    let parts = clean.split(".")
+    if parts.len() == 0 || parts[0] != REPLAY_NAME { fail .NotAReplay }
+    if parts.len() != 7 { fail .Damaged }
+    let body: view str = clean[0..clean.len() - parts[6].len()]
+    if parts[6] != check_letters(body) { fail .Damaged }
+    if parts[1].is_empty() || parts[1].len() > 16 { fail .Damaged }
+    let version = read_number(parts[2])?
+    let seed = read_seed(parts[3])?
+    let steps = read_number(parts[4])?
+    if steps == 0 || steps > MAX_REPLAY_STEPS { fail .Damaged }
+    let keys: Vec<u8> = std.bytes.of_str(parts[5])
+    let replay = Replay { game: parts[1].clone(), version, seed, steps, keys }
+    check_keys(replay)?
+    replay
+}
+
+/// The text to share.
+pub fn Replay.to_str(replay: Replay) -> str {
+    let text = "$REPLAY_NAME.${replay.game}.${replay.version}.${seed_text(replay.seed)}.${replay.steps}."
+    for letter in replay.keys { text.push(letter_text(letter)) }
+    text.push(".")
+    let check = check_letters(text)
+    text.push(check)
+    text
+}
+
+/// Reads the button changes once from start to end, so that playing them can't go wrong later.
+priv fn check_keys(replay: Replay) fails { ReplayError } {
+    if replay.keys.len() > MAX_KEYS { fail .Damaged }
+    let at: u64 = 0
+    let step: u64 = 0
+    let is_first = true
+    let held: u8 = 0
+    let last_button: u64 = 0
+    let has_press = false
+    while at < replay.keys.len() {
+        let change = read_change(replay.keys, at)?
+        at = change.next
+        // The changes of one step come in the order of the buttons, so each has one spelling.
+        if change.gap == 0 && !is_first && change.button <= last_button { fail .Damaged }
+        if change.gap > 0 || is_first { has_press = false }
+        step += change.gap
+        if step >= replay.steps.to_u64() || change.button > 5 { fail .Damaged }
+        let bit = (1u64 << change.button).to_u8()
+        held ^= bit
+        if held & bit != 0 {
+            if has_press { fail .Damaged }
+            has_press = true
+        }
+        last_button = change.button
+        is_first = false
+    }
+}
+
+@derive(Copy)
+priv struct Change { gap: u64, button: u64, next: u64 }
+
+/// Reads the change of a button that starts at `at`.
+priv fn read_change(keys: [u8], at: u64) -> Change fails { ReplayError } {
+    let number: u64 = 0
+    let place = at
+    for i in 0..5 {
+        if place >= keys.len() { fail .Damaged }
+        let digit = DIGITS[keys[place].to_u64()].to_u64()
+        if digit == NO_DIGIT.to_u64() { fail .Damaged }
+        place += 1
+        number |= (digit & 31) << i * 5
+        if digit < 32 {
+            if digit == 0 && i > 0 { fail .Damaged }
+            return Change { gap: number >> 3, button: number & 7, next: place }
+        }
+    }
+    fail .Damaged
+}
+
+priv fn push_change(mut keys: Vec<u8>, gap: u64, button: u64) {
+    let number = gap << 3 | button
+    loop {
+        let digit = number & 31
+        number >>= 5
+        keys.push(ALPHABET.byte(if number > 0 { digit | 32 } else { digit }))
+        if number == 0 { break }
+    }
+}
+
+/// Plays the button changes of a replay, step by step.
+@derive(Copy)
+pub struct ReplayReader {
+    priv at: u64
+    priv step: u64
+    priv last_change: u64
+    priv held: u8
+}
+
+pub fn ReplayReader.new() -> ReplayReader { ReplayReader { at: 0, step: 0, last_change: 0, held: 0 } }
+
+/// The buttons that are down in the next step.
+pub fn ReplayReader.take_step(mut reader: ReplayReader, replay: Replay) -> u8 {
+    while reader.at < replay.keys.len() {
+        let change = read_change(replay.keys, reader.at) ?? return reader.held
+        if reader.last_change + change.gap != reader.step { break }
+        reader.last_change = reader.step
+        reader.at = change.next
+        reader.held ^= (1u64 << change.button).to_u8()
+    }
+    reader.step += 1
+    reader.held
+}
+
+/// Writes down a game while it is played. All the memory it can need is taken at the start.
+pub struct Recorder {
+    priv keys: Vec<u8>
+    priv held: u8
+    priv last_change: u64
+    priv step: u64
+    priv is_full: bool
+}
+
+pub fn Recorder.new() -> Recorder {
+    Recorder { keys: Vec.with_capacity(MAX_KEYS), held: 0, last_change: 0, step: 0, is_full: false }
+}
+
+/// Starts over, for the next game.
+pub fn Recorder.clear(mut recorder: Recorder) {
+    recorder.keys.clear()
+    recorder.held = 0
+    recorder.last_change = 0
+    recorder.step = 0
+    recorder.is_full = false
+}
+
+/// Notes the buttons that are down in the next step.
+pub fn Recorder.add_step(mut recorder: Recorder, held: u8) {
+    if recorder.step >= MAX_REPLAY_STEPS.to_u64() || recorder.keys.len() + MAX_KEYS_PER_STEP > MAX_KEYS {
+        recorder.is_full = true
+    }
+    if recorder.is_full { return }
+    let changed = held ^ recorder.held
+    if changed != 0 {
+        for button in 0..6 {
+            if changed.to_u64() >> button & 1 == 1 {
+                push_change(mut recorder.keys, recorder.step - recorder.last_change, button)
+                recorder.last_change = recorder.step
+            }
+        }
+        recorder.held = held
+    }
+    recorder.step += 1
+}
+
+/// The game so far, or `.None` when it was too long to write down.
+pub fn Recorder.to_replay(recorder: Recorder, game: str, version: u32, seed: u32) -> Option<Replay> {
+    if recorder.is_full || recorder.step == 0 { return .None }
+    .Some(Replay { game: game.clone(), version, seed, steps: recorder.step.to_u32(), keys: recorder.keys.clone() })
+}
+
+/// A plain number without extra zeros in front.
+priv fn read_number(text: str) -> u32 fails { ReplayError } {
+    if text.is_empty() || text.len() > 9 || (text.len() > 1 && text.byte(0) == '0') { fail .Damaged }
+    let number: u32 = 0
+    for i in 0..text.len() {
+        let digit = text.byte(i)
+        if digit < '0' || digit > '9' { fail .Damaged }
+        number = number * 10 + (digit - '0').to_u32()
+    }
+    number
+}
+
+priv const HEX: str = "0123456789abcdef"
+
+priv fn read_seed(text: str) -> u32 fails { ReplayError } {
+    if text.len() != 8 { fail .Damaged }
+    let seed: u32 = 0
+    for i in 0..8 {
+        let letter = text.byte(i)
+        let digit = if letter >= '0' && letter <= '9' { letter - '0' }
+            else if letter >= 'a' && letter <= 'f' { letter - 'a' + 10 }
+            else { fail .Damaged }
+        seed = seed << 4 | digit.to_u32()
+    }
+    seed
+}
+
+priv fn seed_text(seed: u32) -> str {
+    let text: str = ""
+    for i in 0..8 { text.push(letter_text(HEX.byte((seed >> 28 - i.to_u32() * 4 & 15).to_u64()))) }
+    text
+}
+
+priv fn letter_text(letter: u8) -> str { std.text.from_utf8_slice([letter]) ?? "" }
+
+/// Six letters that change when anything in the text does. They catch accidents, not cheats: a
+/// score is proven by playing the replay.
+priv fn check_letters(text: str) -> str {
+    let hash = Hash.new()
+    hash.add_bytes(text)
+    let number = hash.value() ^ hash.value() >> 36
+    let letters: str = ""
+    for i in 0..CHECK_LENGTH { letters.push(letter_text(ALPHABET.byte(number >> i * 6 & 63))) }
+    letters
+}
+
+priv fn read_digits() -> [u8; 256] {
+    let digits: [u8; 256] = [NO_DIGIT; 256]
+    for i in 0..ALPHABET.len() { digits[ALPHABET.byte(i).to_u64()] = i.to_u8() }
+    digits
+}

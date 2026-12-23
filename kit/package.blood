@@ -1,0 +1,7 @@
+/// What every bloodcade game needs: a steady clock, buttons, drawing, sounds, random numbers from
+/// a seed, high scores and replays.
+Package {
+    name: "kit"
+    version: "0.1.0"
+    deps: [Dep { name: "audio", source: .Blood, caps: [.Fs] }]
+}

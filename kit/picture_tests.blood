@@ -1,0 +1,31 @@
+namespace kit
+
+priv const DOT: Picture = picture("""
+    .r
+    wk
+    """)
+
+priv fn picture_error(text: str) -> Option<PictureError> {
+    (try read_picture(text)).err()
+}
+
+test "a picture is read row by row" {
+    assert DOT.width == 2 && DOT.height == 2
+    assert DOT.pixels[0] == CLEAR && DOT.pixels[1] == RED
+    assert DOT.pixels[2] == BONE && DOT.pixels[3] == INK
+}
+
+test "a wrong picture says what is wrong and where" {
+    assert picture_error("rr\nrrr\n") == .Some(.UnevenRow { row: 2 })
+    assert picture_error("rr\n\nr\n") == .Some(.UnevenRow { row: 2 })
+    assert picture_error("rr\nrz") == .Some(.UnknownLetter { row: 2, column: 2 })
+    assert picture_error("r r") == .Some(.UnknownLetter { row: 1, column: 2 })
+    assert picture_error("  \n ") == .Some(.Empty)
+    assert picture_error("") == .Some(.Empty)
+}
+
+test "a picture has a size limit" {
+    let row = ""
+    for _ in 0..MAX_PICTURE_SIDE + 1 { row.push("r") }
+    assert picture_error(row) == .Some(.TooBig)
+}

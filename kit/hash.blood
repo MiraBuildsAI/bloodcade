@@ -1,0 +1,26 @@
+/// A small hash (64-bit FNV-1a) for comparing two games or two screens. It only has to notice a
+/// difference, so don't use it for secrets.
+namespace kit
+
+@derive(Copy)
+pub struct Hash { priv state: u64 }
+
+pub fn Hash.new() -> Hash { Hash { state: 0xcbf2_9ce4_8422_2325 } }
+
+/// Adds one number.
+@overflow(wrap)
+pub fn Hash.add(mut hash: Hash, number: u64) {
+    for i in 0..8 {
+        hash.state = (hash.state ^ (number >> i * 8 & 0xff)) * 0x100_0000_01b3
+    }
+}
+
+/// Adds many bytes.
+@overflow(wrap)
+pub fn Hash.add_bytes(mut hash: Hash, bytes: [u8]) {
+    let state = hash.state
+    for byte in bytes { state = (state ^ byte.to_u64()) * 0x100_0000_01b3 }
+    hash.state = state
+}
+
+pub fn Hash.value(hash: Hash) -> u64 { hash.state }

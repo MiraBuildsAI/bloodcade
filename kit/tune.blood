@@ -1,0 +1,213 @@
+/// Sounds and music written as text, like the pictures. The chip voices come from Blood's `audio`
+/// package.
+///
+/// A tune has parts that play together, and each part is a line of notes of equal length:
+/// `c4` or `f#5` is a note, `-` holds the last one, and `.` is silence. `|` only helps the eye.
+///
+///     pub const EAT: kit.Tune = kit.tune(45, [kit.part(.Square, 50, "c5 g5")])
+///
+/// As a `const` it is read once, while compiling, and a wrong note stops the build.
+namespace kit
+
+/// How many samples a second a sound is made for.
+pub const SAMPLE_RATE: u32 = 24_000
+/// The most parts that can play together.
+pub const MAX_PARTS: u64 = 4
+priv const MAX_NOTES: u64 = 512
+/// How long a sound may ring after its last note, in milliseconds.
+priv const RING: u64 = 60
+
+/// What a part sounds like.
+@derive(Copy, Eq, Show)
+pub enum Voice {
+    /// Hollow and round.
+    Square
+    /// Thin and bright.
+    Reed
+    /// Soft and low, for a bass.
+    Flute
+    /// Hiss, for a drum or a crash. High notes hiss higher.
+    Noise
+}
+
+/// A note and how many places in the line it lasts.
+@derive(Copy, Eq, Show)
+priv struct Note { at: u32, length: u32, pitch: u8 }
+
+pub struct Part {
+    priv voice: Voice
+    /// From 0 to 100.
+    priv volume: u8
+    /// How far each note slides, in half tones.
+    priv slide: i8
+    priv notes: Vec<Note>
+    priv length: u32
+}
+
+pub struct Tune {
+    /// How long one place in a line lasts, in milliseconds.
+    priv note_time: u32
+    priv parts: Vec<Part>
+    priv length: u32
+}
+
+/// What's wrong with a line of notes. Places count from 1.
+@derive(Copy, Eq, Show)
+pub enum TuneError {
+    /// This isn't a note, `-`, `.` or `|`.
+    UnknownNote { place: u64 }
+    /// There is nothing before this `-` to hold.
+    NothingToHold { place: u64 }
+    Empty
+    TooLong
+}
+
+/// Reads one line of notes, or says what's wrong with it and where.
+priv fn read_notes(text: str) -> (Vec<Note>, u32) fails { TuneError } {
+    let notes: Vec<Note> = []
+    let length: u32 = 0
+    let is_holding = false
+    for word in text.split(" ") {
+        let mark = word.trim()
+        if mark.is_empty() || mark == "|" { continue }
+        let place = length.to_u64() + 1
+        if place > MAX_NOTES { fail .TooLong }
+        if mark == "." {
+            is_holding = false
+        } else if mark == "-" {
+            if !is_holding { fail .NothingToHold { place } }
+            let last = notes.len() - 1
+            notes[last].length += 1
+        } else {
+            let .Some(pitch) = read_pitch(mark) else { fail .UnknownNote { place } }
+            notes.push(Note { at: length, length: 1, pitch })
+            is_holding = true
+        }
+        length += 1
+    }
+    if length == 0 { fail .Empty }
+    (notes, length)
+}
+
+/// The key on a piano that `c4` or `f#5` means, counting so that `a4` is 69.
+priv fn read_pitch(mark: str) -> Option<u8> {
+    let sharp: u64 = if mark.len() == 3 && mark.byte(1) == '#' { 1 } else { 0 }
+    if mark.len() != 2 + sharp { return .None }
+    let octave = mark.byte(mark.len() - 1)
+    if octave < '1' || octave > '8' { return .None }
+    let step: u8 = match mark.byte(0) {
+        'c' => 0
+        'd' => 2
+        'e' => 4
+        'f' => 5
+        'g' => 7
+        'a' => 9
+        'b' => 11
+        _ => return .None
+    }
+    .Some((octave - '0' + 1) * 12 + step + sharp.to_u8())
+}
+
+/// One part of a tune.
+pub fn part(voice: Voice, volume: u8, notes: str) -> Part { sliding_part(voice, volume, 0, notes) }
+
+/// One part whose every note slides by `slide` half tones.
+pub fn sliding_part(voice: Voice, volume: u8, slide: i8, notes: str) -> Part {
+    let read = try read_notes(notes)
+    notes_are_readable(read.is_ok() && volume <= 100)
+    match move read {
+        .Ok(line) => Part { voice, volume, slide, notes: line.0.clone(), length: line.1 }
+        .Err(_) => Part { voice, volume, slide, notes: [], length: 0 }
+    }
+}
+
+priv fn notes_are_readable(ok: bool) requires ok {}
+
+/// Parts that play together. `note_time` is how long each place in their lines lasts, in
+/// milliseconds.
+pub fn tune(note_time: u32, move parts: Vec<Part>) -> Tune {
+    notes_are_readable(parts.len() > 0 && parts.len() <= MAX_PARTS && note_time > 0 && note_time < 2000)
+    let length: u32 = 0
+    for one in parts { length = std.num.max(length, one.length) }
+    Tune { note_time, parts, length }
+}
+
+/// How many samples one time through takes. A tune that repeats ends exactly after its last note.
+pub fn Tune.sample_count(tune: Tune, repeats: bool) -> u64 {
+    let ring = if repeats { 0 } else { RING }
+    tune.length.to_u64() * tune.place_samples() + ring * SAMPLE_RATE.to_u64() / 1000
+}
+
+priv fn Tune.place_samples(tune: Tune) -> u64 {
+    tune.note_time.to_u64() * SAMPLE_RATE.to_u64() / 1000
+}
+
+/// Turns a tune into samples, a piece at a time.
+pub struct TunePlayer {
+    priv voices: [audio.ChipVoice; 4]
+    /// The next note of each part.
+    priv next: [u64; 4]
+    priv at: u64
+}
+
+pub fn TunePlayer.new() -> TunePlayer {
+    TunePlayer { voices: [audio.ChipVoice.new(); 4], next: [0; 4], at: 0 }
+}
+
+/// Fills `out` with the next samples, between -1 and 1. Past the end there is silence.
+pub fn TunePlayer.fill(mut player: TunePlayer, tune: Tune, mut out: [f32]) {
+    let place_samples = tune.place_samples()
+    for sample in mut out {
+        let sum: f32 = 0.0
+        for p in 0..tune.parts.len() {
+            let next = player.next[p]
+            if next < tune.parts[p].notes.len() {
+                let note = tune.parts[p].notes[next]
+                if note.at.to_u64() * place_samples <= player.at {
+                    start_note(mut player.voices[p], tune.parts[p], note, place_samples)
+                    player.next[p] = next + 1
+                }
+            }
+            // `audio` works at twice this rate, and the average of two samples keeps it clean.
+            let (first, _) = player.voices[p].step()
+            let (second, _) = player.voices[p].step()
+            sum += (first + second) * 0.5
+        }
+        sample = if sum > 1.0 { 1.0 } else if sum < -1.0 { -1.0 } else { sum }
+        player.at += 1
+    }
+}
+
+priv fn start_note(mut voice: audio.ChipVoice, line: Part, note: Note, place_samples: u64) {
+    let hz = 440.0 * std.f64.pow(2.0, (note.pitch.to_f64() - 69.0) / 12.0)
+    // Every note ends a little early, so that two equal ones sound like two.
+    let samples = note.length.to_u64() * place_samples * 2 * 9 / 10
+    let milliseconds = samples.to_f32() / 48.0
+    let wave: audio.ChipWave = match line.voice {
+        .Square => .Pulse
+        .Reed => .Pulse
+        .Flute => .Triangle
+        .Noise => .Noise
+    }
+    let duty: audio.ChipDuty = if line.voice is .Reed { .Duty25 } else { .Duty50 }
+    let fade = if line.voice is .Noise { 0.0 } else { 0.55 }
+    voice.trigger(
+        wave
+        duty
+        hz.to_f32()
+        samples
+        line.volume.to_f32() / 100.0
+        0.0
+        0.0
+        0.0
+        0.0
+        2.0
+        if line.voice is .Noise { 30.0 } else { 90.0 }
+        fade
+        12.0
+        line.slide.to_f32()
+        milliseconds
+        0.0
+        note.pitch.to_u64()
+    )
+}

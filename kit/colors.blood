@@ -1,0 +1,77 @@
+/// Every color in every game. To change the look, change `COLORS` and nothing else.
+///
+/// A pixel on the screen is one byte: a color's place in this table.
+namespace kit
+
+/// One color: the letter that stands for it in a picture, and its red, green and blue.
+@derive(Copy)
+priv struct Shade { letter: u8, rgb: u32 }
+
+/// The shared colors, darkest first where it matters. `.` is see-through and has to stay first.
+priv const COLORS: [Shade; 11] = [
+    Shade { letter: '.', rgb: 0x12070b }
+    Shade { letter: 'k', rgb: 0x12070b }
+    Shade { letter: 'd', rgb: 0x3b0d18 }
+    Shade { letter: 'm', rgb: 0x7a1226 }
+    Shade { letter: 'r', rgb: 0xc81e3a }
+    Shade { letter: 'o', rgb: 0xff5a5f }
+    Shade { letter: 'p', rgb: 0xff9e8a }
+    Shade { letter: 'w', rgb: 0xf4e3d0 }
+    Shade { letter: 'y', rgb: 0xf2c14e }
+    Shade { letter: 'b', rgb: 0x4f7cff }
+    Shade { letter: 'g', rgb: 0x4fd6a5 }
+]
+
+/// No color: whatever is behind shows through.
+pub const CLEAR: u8 = color('.')
+/// `k`, the dark background.
+pub const INK: u8 = color('k')
+/// `d`, for faint things in the background.
+pub const DUSK: u8 = color('d')
+/// `m`, dark red.
+pub const MAROON: u8 = color('m')
+/// `r`, blood red.
+pub const RED: u8 = color('r')
+/// `o`, light red.
+pub const CORAL: u8 = color('o')
+/// `p`, the palest red.
+pub const PEACH: u8 = color('p')
+/// `w`, bone white.
+pub const BONE: u8 = color('w')
+/// `y`, gold.
+pub const GOLD: u8 = color('y')
+/// `b`, blue.
+pub const BLUE: u8 = color('b')
+/// `g`, green.
+pub const GREEN: u8 = color('g')
+
+/// What each color turns into when the whole screen is dimmed behind a message.
+priv const DIMMED: [u8; 11] = [CLEAR, INK, INK, DUSK, DUSK, MAROON, MAROON, MAROON, MAROON, DUSK, DUSK]
+
+/// The colors as canvas pixels: four bytes, red first.
+priv const CANVAS_COLORS: [u32; 16] = canvas_colors()
+
+/// The color a picture's letter stands for, or `.None` for a letter that isn't one.
+pub fn find_color(letter: u8) -> Option<u8> {
+    for i in 0..COLORS.len() {
+        if COLORS[i].letter == letter { return .Some(i.to_u8()) }
+    }
+    .None
+}
+
+priv fn color(letter: u8) -> u8 {
+    let found = find_color(letter)
+    color_exists(found.is_some())
+    found ?? 0
+}
+
+priv fn color_exists(ok: bool) requires ok {}
+
+priv fn canvas_colors() -> [u32; 16] {
+    let table: [u32; 16] = [0xff00_0000; 16]
+    for i in 0..COLORS.len() {
+        let rgb = COLORS[i].rgb
+        table[i] = 0xff00_0000 | (rgb & 0xff) << 16 | (rgb & 0xff00) | rgb >> 16
+    }
+    table
+}

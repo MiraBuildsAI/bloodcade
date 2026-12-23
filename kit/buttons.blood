@@ -1,0 +1,129 @@
+/// The buttons every game is played with, wherever they come from: a keyboard, a touch screen or a
+/// gamepad.
+///
+/// A set of buttons is one byte with a bit for each.
+namespace kit
+
+pub const UP: u8 = 1
+pub const DOWN: u8 = 2
+pub const LEFT: u8 = 4
+pub const RIGHT: u8 = 8
+/// The main action button.
+pub const FIRE: u8 = 16
+/// The second action button.
+pub const EXTRA: u8 = 32
+/// Pauses. The page handles it, so a game never sees it.
+pub const PAUSE: u8 = 64
+
+/// The four directions.
+pub const DIRECTIONS: u8 = 15
+/// Every button a game can see.
+pub const GAME_BUTTONS: u8 = 63
+priv const ALL_BUTTONS: u8 = 127
+
+/// How many presses may wait their turn.
+priv const WAITING_ROOM: u64 = 32
+
+/// What a game gets to see in one step.
+@derive(Copy, Eq, Show)
+pub struct Input {
+    /// The buttons that are down.
+    pub held: u8
+    /// The button that went down in this step, or 0. There is never more than one.
+    pub pressed: u8
+}
+
+pub fn Input.is_held(input: Input, button: u8) -> bool { input.held & button != 0 }
+
+pub fn Input.is_pressed(input: Input, button: u8) -> bool { input.pressed & button != 0 }
+
+/// Where a button press came from. A button is down while at least one of these holds it.
+@derive(Copy, Eq)
+pub enum Source { Keyboard, Touch, Gamepad }
+
+/// Collects what the player does between two steps, and hands it out one press at a time.
+///
+/// Two quick presses often land between the same two steps. Then the second one waits for the next
+/// step, so that neither is lost and their order is kept.
+@derive(Copy)
+pub struct Buttons {
+    priv down: [u8; 3]
+    priv waiting: [u8; 32]
+    priv first: u64
+    priv count: u64
+    priv held: u8
+}
+
+pub fn Buttons.new() -> Buttons {
+    Buttons { down: [0; 3], waiting: [0; 32], first: 0, count: 0, held: 0 }
+}
+
+/// Every button `source` holds now, as a set.
+pub fn Buttons.set(mut buttons: Buttons, source: Source, down: u8) {
+    let place: u64 = match source { .Keyboard => 0, .Touch => 1, .Gamepad => 2 }
+    buttons.down[place] = down & ALL_BUTTONS
+    buttons.enqueue(buttons.down[0] | buttons.down[1] | buttons.down[2])
+}
+
+/// One button of `source` going down or up.
+pub fn Buttons.press(mut buttons: Buttons, source: Source, button: u8, is_down: bool) {
+    let place: u64 = match source { .Keyboard => 0, .Touch => 1, .Gamepad => 2 }
+    let before = buttons.down[place]
+    buttons.set(source, if is_down { before | button } else { before & ~button })
+}
+
+/// A button of `source` going down and straight up again, like a swipe.
+pub fn Buttons.tap(mut buttons: Buttons, source: Source, button: u8) {
+    buttons.press(source, button, true)
+    buttons.press(source, button, false)
+}
+
+/// Puts the buttons that are down now at the end of the line. When the line is full the last place
+/// is replaced, so a press can get lost but a button never sticks.
+priv fn Buttons.enqueue(mut buttons: Buttons, down: u8) {
+    if buttons.newest() == down { return }
+    if buttons.count < WAITING_ROOM { buttons.count += 1 }
+    buttons.waiting[(buttons.first + buttons.count - 1) % WAITING_ROOM] = down
+}
+
+priv fn Buttons.newest(buttons: Buttons) -> u8 {
+    if buttons.count == 0 { return buttons.held }
+    buttons.waiting[(buttons.first + buttons.count - 1) % WAITING_ROOM]
+}
+
+/// Lets go of everything and forgets what was waiting.
+pub fn Buttons.release_all(mut buttons: Buttons) {
+    buttons.down = [0; 3]
+    buttons.count = 0
+    buttons.held = 0
+}
+
+/// The buttons that are down in the next step. It takes from the line until a button went down or
+/// one would change twice.
+pub fn Buttons.take_step(mut buttons: Buttons) -> u8 {
+    let changed: u8 = 0
+    while buttons.count > 0 {
+        let next = buttons.waiting[buttons.first]
+        let change = next ^ buttons.held
+        if change & changed != 0 { break }
+        let goes_down = change & next
+        if goes_down != 0 && !is_single(goes_down) {
+            // Two went down at the same moment, so one of them waits.
+            let one = goes_down & (~goes_down).wrapping_add(1)
+            buttons.held = (buttons.held & next) | one
+            break
+        }
+        buttons.held = next
+        buttons.first = (buttons.first + 1) % WAITING_ROOM
+        buttons.count -= 1
+        changed |= change
+        if goes_down != 0 { break }
+    }
+    buttons.held
+}
+
+/// Whether anything is still waiting.
+pub fn Buttons.is_waiting(buttons: Buttons) -> bool { buttons.count > 0 }
+
+/// Whether exactly one button is in the set.
+priv fn is_single(set: u8) -> bool { set != 0 && set & set.wrapping_sub(1) == 0 }

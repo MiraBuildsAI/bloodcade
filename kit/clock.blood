@@ -1,0 +1,50 @@
+/// Turns the browser's uneven frames into even steps. Every game moves in steps of 1/60 second,
+/// however fast the screen is: a screen that draws 144 times a second gets some frames with no
+/// step, and a slow one gets frames with two or more.
+namespace kit
+
+pub const STEPS_PER_SECOND: u32 = 60
+/// The most steps one frame may ask for. After a longer gap the game carries on from where it was
+/// instead of rushing to catch up.
+pub const MAX_STEPS_PER_FRAME: u32 = 5
+
+/// One step in the clock's own unit, 1/60 of a microsecond, so that a step is a whole number.
+priv const STEP: u64 = 1_000_000
+/// Times later than this (a thousand years) are treated as nonsense.
+priv const MAX_MILLISECONDS: f64 = 3.2e13
+
+@derive(Copy)
+pub struct Clock {
+    priv last: Option<u64>
+    priv waiting: u64
+}
+
+/// A clock that hasn't seen a frame yet.
+///
+/// It starts half a step in. A 60 Hz screen's frames come a little early or late, and from the
+/// middle of a step that never matters, so each one gets exactly one step.
+pub fn Clock.new() -> Clock { Clock { last: .None, waiting: STEP / 2 } }
+
+/// How many steps to take for the frame at `milliseconds`, which should be the time the browser
+/// gives with the frame. The first frame takes none.
+pub fn Clock.steps_at(mut clock: Clock, milliseconds: f64) -> u32 {
+    let valid = milliseconds >= 0.0 && milliseconds < MAX_MILLISECONDS
+    let now = if valid { (milliseconds * 1000.0).to_u64() * 60 } else { clock.last ?? 0 }
+    let before = clock.last ?? now
+    clock.last = .Some(now)
+    if now <= before { return 0 }
+    clock.waiting += now - before
+    let steps = clock.waiting / STEP
+    if steps > MAX_STEPS_PER_FRAME {
+        clock.waiting = STEP / 2
+        return MAX_STEPS_PER_FRAME
+    }
+    clock.waiting -= steps * STEP
+    steps.to_u32()
+}
+
+/// Forgets the last frame, so the time since then doesn't count. For after a pause.
+pub fn Clock.resume(mut clock: Clock) {
+    clock.last = .None
+    clock.waiting = STEP / 2
+}

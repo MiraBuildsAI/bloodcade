@@ -1,0 +1,54 @@
+/// The best scores of one game, best first. The page keeps them as a short text between visits.
+namespace kit
+
+pub const MAX_SCORES: u64 = 5
+/// Goes in front of the saved text, so another layout can be told apart later.
+priv const SCORES_NAME: str = "scores1"
+
+pub struct Scores { priv best: Vec<u32> }
+
+pub fn Scores.new() -> Scores { Scores { best: [] } }
+
+/// Reads saved scores. A player's browser may hold anything, so a text that doesn't fit gives an
+/// empty list.
+pub fn Scores.from_str(text: str) -> Scores {
+    let scores = Scores.new()
+    if text.len() > 100 { return scores }
+    let words = text.split(" ")
+    if words.len() < 1 || words.len() > MAX_SCORES + 1 || words[0] != SCORES_NAME { return scores }
+    for i in 1..words.len() {
+        let score = read_number(words[i]) ?? return Scores.new()
+        let _ = scores.add(score)
+    }
+    scores
+}
+
+/// The text to save.
+pub fn Scores.to_str(scores: Scores) -> str {
+    let text = SCORES_NAME.clone()
+    for score in scores.best { text.push(" $score") }
+    text
+}
+
+/// Adds a score and says which place it took, counting from 1, or `.None` if it wasn't good enough.
+/// A score of 0 never counts, and an equal score comes after the older one.
+pub fn Scores.add(mut scores: Scores, score: u32) -> Option<u64> {
+    if score == 0 { return .None }
+    let place = scores.best.len()
+    while place > 0 && scores.best[place - 1] < score { place -= 1 }
+    if place >= MAX_SCORES { return .None }
+    scores.best.push(score)
+    for i in 0..scores.best.len() - 1 - place {
+        let from = scores.best.len() - 1 - i
+        scores.best[from] = scores.best[from - 1]
+    }
+    scores.best[place] = score
+    if scores.best.len() > MAX_SCORES { scores.best.truncate(MAX_SCORES) }
+    .Some(place + 1)
+}
+
+/// The best score, or 0.
+pub fn Scores.top(scores: Scores) -> u32 { if scores.best.is_empty() { 0 } else { scores.best[0] } }
+
+/// All of them, best first.
+pub fn Scores.list(scores: Scores) -> [u32] { scores.best.view_of() }

@@ -1,0 +1,180 @@
+/// The one small screen every game draws on. Nothing outside it is ever touched, so a game may draw
+/// partly or wholly off the edge.
+///
+/// The size is 144 by 192, or 18 by 24 squares of 8 pixels:
+/// - It is upright, so it fills a phone held upright and leaves room for thumbs beside it when the
+///   phone lies flat.
+/// - Falling blocks fits: 20 rows of 8 are 160 high, with room for a score, and 10 columns are 80
+///   wide, with room for the next piece.
+/// - 144 goes 5, 7 or 8 whole times into the width of common phones, so little space is wasted when
+///   each pixel is a whole number of the phone's own.
+namespace kit
+
+pub const WIDTH: i32 = 144
+pub const HEIGHT: i32 = 192
+/// How many pixels the screen has.
+pub const PIXEL_COUNT: u64 = 27648
+
+/// Which way round to draw a picture.
+@derive(Copy, Eq, Show)
+pub enum Flip {
+    None
+    /// Left and right swap.
+    Sideways
+    /// Top and bottom swap.
+    UpsideDown
+}
+
+pub struct Screen {
+    priv pixels: Vec<u8>
+    priv shift_x: i32
+    priv shift_y: i32
+}
+
+/// A dark screen.
+pub fn Screen.new() -> Screen {
+    Screen { pixels: Vec.filled(PIXEL_COUNT, INK), shift_x: 0, shift_y: 0 }
+}
+
+/// One color everywhere.
+pub fn Screen.clear(mut screen: Screen, color: u8) {
+    std.slice.fill(mut screen.pixels, color)
+}
+
+/// Moves everything drawn from now on, for a shaking screen. `0, 0` ends it.
+pub fn Screen.shift(mut screen: Screen, x: i32, y: i32) {
+    screen.shift_x = x
+    screen.shift_y = y
+}
+
+/// The part of `length` pixels starting at `start` that is on a screen of `limit` pixels, as first
+/// and last-plus-one. Both are 0 when nothing is.
+@inline
+priv fn visible(start: i32, shift: i32, length: i32, limit: i32) -> (u64, u64) {
+    let from = start.to_i64() + shift.to_i64()
+    let to = from + length.to_i64()
+    if from >= limit.to_i64() || to <= 0 || length <= 0 { return (0, 0) }
+    let first = if from < 0 { 0 } else { from }
+    let last = if to > limit.to_i64() { limit.to_i64() } else { to }
+    (first.to_u64(), last.to_u64())
+}
+
+/// A filled rectangle.
+pub fn Screen.rect(mut screen: Screen, color: u8, x: i32, y: i32, width: i32, height: i32) {
+    let (left, right) = visible(x, screen.shift_x, width, WIDTH)
+    let (top, bottom) = visible(y, screen.shift_y, height, HEIGHT)
+    if left == right { return }
+    for row in top..bottom {
+        let start = row * WIDTH.to_u64()
+        for i in start + left..start + right { screen.pixels[i] = color }
+    }
+}
+
+/// One pixel.
+pub fn Screen.dot(mut screen: Screen, color: u8, x: i32, y: i32) {
+    screen.rect(color, x, y, 1, 1)
+}
+
+/// A picture with its top left corner at `x`, `y`.
+pub fn Screen.picture(mut screen: Screen, art: Picture, x: i32, y: i32) {
+    screen.draw_picture(art, x, y, .None, CLEAR)
+}
+
+/// A picture the other way round.
+pub fn Screen.picture_flipped(mut screen: Screen, art: Picture, x: i32, y: i32, flip: Flip) {
+    screen.draw_picture(art, x, y, flip, CLEAR)
+}
+
+/// Only the shape of a picture, all in one color.
+pub fn Screen.shape(mut screen: Screen, art: Picture, x: i32, y: i32, color: u8) {
+    screen.draw_picture(art, x, y, .None, color)
+}
+
+/// Draws the picture in its own colors, or all in `paint` when that isn't `CLEAR`.
+priv fn Screen.draw_picture(mut screen: Screen, art: Picture, x: i32, y: i32, flip: Flip, paint: u8) {
+    let (left, right) = visible(x, screen.shift_x, art.width.to_i32(), WIDTH)
+    let (top, bottom) = visible(y, screen.shift_y, art.height.to_i32(), HEIGHT)
+    if left == right { return }
+    let origin_x = x.to_i64() + screen.shift_x.to_i64()
+    let origin_y = y.to_i64() + screen.shift_y.to_i64()
+    let width = art.width.to_u64()
+    for row in top..bottom {
+        let art_row = (row.to_i64() - origin_y).to_u64()
+        let from = if flip is .UpsideDown { art.height.to_u64() - 1 - art_row } else { art_row }
+        for column in left..right {
+            let art_column = (column.to_i64() - origin_x).to_u64()
+            let across = if flip is .Sideways { width - 1 - art_column } else { art_column }
+            let color = art.pixels[from * width + across]
+            if color != CLEAR {
+                screen.pixels[row * WIDTH.to_u64() + column] = if paint == CLEAR { color } else { paint }
+            }
+        }
+    }
+}
+
+/// How wide `text` is on the screen.
+pub fn text_width(text: str) -> i32 {
+    let width: i32 = 0
+    for i in 0..text.len() { width += letter_width(text.byte(i)) + 1 }
+    if width == 0 { 0 } else { width - 1 }
+}
+
+/// A letter the font doesn't have is a box as wide as an O.
+priv fn letter_width(letter: u8) -> i32 {
+    if find_letter(letter) is .Some(place) { FONT.widths[place].to_i32() } else { 5 }
+}
+
+/// Text with its top left corner at `x`, `y`. A letter the font doesn't have shows as a full box.
+pub fn Screen.text(mut screen: Screen, text: str, x: i32, y: i32, color: u8) {
+    let (top, bottom) = visible(y, screen.shift_y, TEXT_HEIGHT, HEIGHT)
+    if top == bottom { return }
+    let left = x
+    for i in 0..text.len() {
+        if left.to_i64() + screen.shift_x.to_i64() >= WIDTH.to_i64() { return }
+        let letter = text.byte(i)
+        let width = letter_width(letter)
+        if find_letter(letter) is .Some(place) {
+            for row in 0..7 {
+                let bits = FONT.rows[place][row]
+                for column in 0..8 {
+                    if bits.to_u64() >> column & 1 == 1 {
+                        screen.dot(color, left + column.to_i32(), y + row.to_i32())
+                    }
+                }
+            }
+        } else {
+            screen.rect(color, left, y, width, TEXT_HEIGHT)
+        }
+        left += width + 1
+    }
+}
+
+/// Text in the middle of the screen.
+pub fn Screen.text_centered(mut screen: Screen, text: str, y: i32, color: u8) {
+    screen.text(text, (WIDTH - text_width(text)) / 2, y, color)
+}
+
+/// Makes everything drawn so far darker, so a message stands out.
+pub fn Screen.dim(mut screen: Screen) {
+    for pixel in mut screen.pixels { pixel = DIMMED[pixel.to_u64()] }
+}
+
+/// The color at `x`, `y`, or `CLEAR` off the screen.
+pub fn Screen.color_at(screen: Screen, x: i32, y: i32) -> u8 {
+    if x < 0 || y < 0 || x >= WIDTH || y >= HEIGHT { return CLEAR }
+    screen.pixels[(y * WIDTH + x).to_u64()]
+}
+
+/// A number that stands for the whole picture on the screen, to compare two of them.
+pub fn Screen.hash(screen: Screen) -> u64 {
+    let hash = Hash.new()
+    hash.add_bytes(screen.pixels)
+    hash.value()
+}
+
+/// Writes the screen as canvas pixels. `out` has to hold `PIXEL_COUNT` of them.
+pub fn Screen.to_canvas(screen: Screen, mut out: [u32]) requires out.len() == PIXEL_COUNT {
+    for i in 0..out.len() {
+        out[i] = CANVAS_COLORS[(screen.pixels[i] & 15).to_u64()]
+    }
+}

@@ -1,0 +1,142 @@
+/// The pixel font, drawn as text like the pictures. Letters are 7 pixels high and as wide as they
+/// need. There are only capitals, so small letters use them too.
+namespace kit
+
+/// The height of every letter.
+pub const TEXT_HEIGHT: i32 = 7
+
+priv const FIRST_LETTER: u64 = 32
+priv const LETTER_COUNT: u64 = 64
+
+/// Some letters side by side, with one empty column between them.
+priv struct FontSheet { letters: str, rows: str }
+
+/// `*` is a heart, and `<`, `>` and `^` are arrows.
+priv const FONT_SHEETS: [FontSheet; 6] = [
+    FontSheet {
+        letters: "ABCDEFGH"
+        rows: """
+            .###. ####. .#### ####. ##### ##### .#### ##.##
+            ##.## ##.## ##... ##.## ##... ##... ##... ##.##
+            ##.## ##.## ##... ##.## ##... ##... ##... ##.##
+            ##### ####. ##... ##.## ####. ####. ##.## #####
+            ##.## ##.## ##... ##.## ##... ##... ##.## ##.##
+            ##.## ##.## ##... ##.## ##... ##... ##.## ##.##
+            ##.## ####. .#### ####. ##### ##... .#### ##.##
+            """
+    }
+    FontSheet {
+        letters: "IJKLMNOP"
+        rows: """
+            ## ...## ##..## ##... ##...## ##..## .###. ####.
+            ## ...## ##.##. ##... ###.### ###.## ##.## ##.##
+            ## ...## ####.. ##... ####### ###### ##.## ##.##
+            ## ...## ###... ##... ##.#.## ##.### ##.## ##.##
+            ## ##.## ####.. ##... ##...## ##..## ##.## ####.
+            ## ##.## ##.##. ##... ##...## ##..## ##.## ##...
+            ## .###. ##..## ##### ##...## ##..## .###. ##...
+            """
+    }
+    FontSheet {
+        letters: "QRSTUVWXY"
+        rows: """
+            .###. ####. .#### ###### ##.## ##.## ##...## ##.## ##..##
+            ##.## ##.## ##... ..##.. ##.## ##.## ##...## ##.## ##..##
+            ##.## ##.## ##... ..##.. ##.## ##.## ##...## .###. ##..##
+            ##.## ####. .###. ..##.. ##.## ##.## ##.#.## ..#.. .####.
+            ##.## ##.## ...## ..##.. ##.## ##.## ####### .###. ..##..
+            .###. ##.## ...## ..##.. ##.## .###. ###.### ##.## ..##..
+            ...## ##.## ####. ..##.. .###. ..#.. ##...## ##.## ..##..
+            """
+    }
+    FontSheet {
+        letters: "Z01234567"
+        rows: """
+            ##### .###. ..##. ####. ####. ##.## ##### .###. #####
+            ...## ##.## .###. ...## ...## ##.## ##... ##... ...##
+            ..### ##.## ..##. ...## ...## ##.## ##... ##... ...##
+            .###. ##.## ..##. .###. .###. ##### ####. ####. ..##.
+            ###.. ##.## ..##. ##... ...## ...## ...## ##.## ..##.
+            ##... ##.## ..##. ##... ...## ...## ...## ##.## .##..
+            ##### .###. .#### ##### ####. ...## ####. .###. .##..
+            """
+    }
+    FontSheet {
+        letters: "89.,:!?-"
+        rows: """
+            .###. .###. .. .. .. ## ####. ....
+            ##.## ##.## .. .. ## ## ...## ....
+            ##.## ##.## .. .. ## ## ...## ....
+            .###. .#### .. .. .. ## .###. ####
+            ##.## ...## .. ## ## .. ..... ....
+            ##.## ...## ## ## ## ## .##.. ....
+            .###. .###. ## #. .. ## .##.. ....
+            """
+    }
+    FontSheet {
+        letters: "+'/()*<>^"
+        rows: """
+            ..... ## ...## .## ##. ..... ...## ##... .......
+            ..#.. ## ...## ##. .## .#.#. ..### ###.. ...#...
+            ..#.. #. ..##. ##. .## ##### .#### ####. ..###..
+            ##### .. ..#.. ##. .## ##### ##### ##### .#####.
+            ..#.. .. .##.. ##. .## .###. .#### ####. #######
+            ..#.. .. ##... ##. .## ..#.. ..### ###.. .......
+            ..... .. ##... .## ##. ..... ...## ##... .......
+            """
+    }
+]
+
+/// The font ready to draw: how wide each letter is, and one byte per row with the leftmost pixel in
+/// the lowest bit.
+priv struct Font {
+    widths: [u8; 64]
+    rows: [[u8; 7]; 64]
+}
+
+priv const FONT: Font = read_font()
+
+/// Where the letter is in `FONT`, or `.None` when the font doesn't have it.
+priv fn find_letter(letter: u8) -> Option<u64> {
+    let capital = if letter >= 'a' && letter <= 'z' { letter - 32 } else { letter }
+    if capital.to_u64() < FIRST_LETTER { return .None }
+    let place = capital.to_u64() - FIRST_LETTER
+    if place >= LETTER_COUNT || FONT.widths[place] == 0 { return .None }
+    .Some(place)
+}
+
+priv fn read_font() -> Font {
+    let font = Font { widths: [0; 64], rows: [[0; 7]; 64] }
+    // A space is only a gap.
+    font.widths[0] = 3
+    for s in 0..FONT_SHEETS.len() {
+        let names: str = FONT_SHEETS[s].letters.clone()
+        let row: u64 = 0
+        for line in FONT_SHEETS[s].rows.lines() {
+            let cells = line.trim().split(" ")
+            font_is_readable(cells.len() == names.len() && row < 7)
+            for i in 0..cells.len() {
+                let place = names.byte(i).to_u64() - FIRST_LETTER
+                let width = cells[i].len()
+                font_is_readable(width > 0 && width <= 8 && (row == 0 || font.widths[place].to_u64() == width))
+                font.widths[place] = width.to_u8()
+                font.rows[place][row] = font_row(cells[i])
+            }
+            row += 1
+        }
+        font_is_readable(row == 7)
+    }
+    font
+}
+
+priv fn font_row(cell: str) -> u8 {
+    let bits: u8 = 0
+    for x in 0..cell.len() {
+        let mark = cell.byte(x)
+        font_is_readable(mark == '#' || mark == '.')
+        if mark == '#' { bits |= (1u64 << x).to_u8() }
+    }
+    bits
+}
+
+priv fn font_is_readable(ok: bool) requires ok {}

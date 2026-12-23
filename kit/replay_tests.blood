@@ -1,0 +1,150 @@
+namespace kit
+
+/// Records random button play and gives the replay with the buttons of every step.
+priv fn record(seed: u64, steps: u64) -> (Replay, Vec<u8>) {
+    let random = std.rand.seeded(seed)
+    let buttons = Buttons.new()
+    let recorder = Recorder.new()
+    let held: Vec<u8> = []
+    let chance = 1 + random.below(300)
+    for _ in 0..steps {
+        if random.below(chance) == 0 { buttons.set(.Keyboard, random.next().to_u8() & GAME_BUTTONS) }
+        let now = buttons.take_step()
+        recorder.add_step(now)
+        held.push(now)
+    }
+    let replay = recorder.to_replay("vein", 7, random.next().to_u32())
+    match move replay {
+        .Some(made) => (move made, held)
+        .None => (Replay { game: "", version: 0, seed: 0, steps: 0, keys: [] }, held)
+    }
+}
+
+/// Puts the right check letters on a text that was changed on purpose.
+priv fn sign(body: str) -> str {
+    let text = body.clone()
+    text.push(check_letters(body))
+    text
+}
+
+priv fn replay_error(text: str) -> Option<ReplayError> { (try read_replay(text)).err() }
+
+test "a replay read back presses the same buttons in the same steps" (seed: u64) {
+    for i in 0..40 {
+        let (replay, held) = record(seed * 1000 + i, 1 + i * 53)
+        let text = replay.to_str()
+        let again = read_replay(text)?
+        assert again.to_str() == text
+        assert again.seed == replay.seed && again.steps.to_u64() == held.len()
+        assert again.game == "vein" && again.version == 7
+        let reader = ReplayReader.new()
+        for step in 0..held.len() { assert reader.take_step(again) == held[step] }
+    }
+}
+
+test "the text of a replay stays what it is" {
+    let recorder = Recorder.new()
+    recorder.add_step(0)
+    recorder.add_step(UP)
+    for _ in 0..200 { recorder.add_step(UP) }
+    recorder.add_step(LEFT)
+    let .Some(replay) = recorder.to_replay("vein", 1, 42) else { fail NotFound {} }
+    // 8 is up after 1 step, 1608 is up again after 201 more, 2 is left in the same step.
+    assert replay.to_str() == sign("bloodcade.vein.1.0000002a.203.IoyBC.")
+}
+
+test "spaces and line breaks in a replay don't matter" {
+    let (replay, _) = record(5, 500)
+    let text = replay.to_str()
+    let wrapped: str = "\n "
+    for i in 0..text.len() {
+        wrapped.push(text[i..i + 1])
+        if i % 20 == 0 { wrapped.push("\r\n") }
+    }
+    assert read_replay(wrapped)?.to_str() == text
+}
+
+test "changing any one letter of a replay is noticed" {
+    let (replay, _) = record(11, 400)
+    let text = replay.to_str()
+    let missed: u64 = 0
+    for i in 0..text.len() {
+        for letter in b"A5.z" {
+            if text.byte(i) == letter { continue }
+            let bytes = std.bytes.of_str(text)
+            bytes[i] = letter
+            let changed = std.text.from_utf8(bytes) ?? ""
+            if replay_error(changed).is_none() { missed += 1 }
+        }
+        if replay_error(text[0..i]).is_none() { missed += 1 }
+    }
+    assert missed == 0
+}
+
+test "a hostile replay with the right check letters is still refused" {
+    let good: str = "bloodcade.vein.1.0000002a.203.IoyBC."
+    assert replay_error(sign(good)).is_none()
+    let bad: [str; 17] = [
+        "bloodcade.vein.1.0000002a.0.."          // no steps
+        "bloodcade.vein.1.0000002a.432001.."     // too many steps
+        "bloodcade.vein.1.0000002a.99999999999.."
+        "bloodcade.vein.01.0000002a.203.."       // two spellings of 1
+        "bloodcade.vein.-1.0000002a.203.."
+        "bloodcade.vein.1.0000002A.203.."
+        "bloodcade.vein.1.2a.203.."
+        "bloodcade..1.0000002a.203.."
+        "bloodcade.averyveryverylongname.1.0000002a.203.."
+        "bloodcade.vein.1.0000002a.203.IoyBC.."  // one part too many
+        "bloodcade.vein.1.0000002a.203.Io."      // a number that doesn't end
+        "bloodcade.vein.1.0000002a.203.gA."      // a number with an empty end
+        "bloodcade.vein.1.0000002a.203.______."  // a number that is far too big
+        "bloodcade.vein.1.0000002a.202.IoyBC."   // a press after the end
+        "bloodcade.vein.1.0000002a.203.AB."      // two presses in one step
+        "bloodcade.vein.1.0000002a.203.AA."      // the same button twice in one step
+        "bloodcade.vein.1.0000002a.203.G."       // a button games don't have
+    ]
+    for body in bad { assert replay_error(sign(body)) == .Some(.Damaged) }
+    assert replay_error("") == .Some(.NotAReplay)
+    assert replay_error("hello there") == .Some(.NotAReplay)
+    assert replay_error("bloodcad.vein.1.0000002a.203..") == .Some(.NotAReplay)
+}
+
+test "a very long text is refused at once" {
+    let long = "bloodcade."
+    while long.len() <= MAX_REPLAY_TEXT { long.push("................................................................") }
+    assert replay_error(long) == .Some(.TooLong)
+    assert replay_error(long[0..MAX_REPLAY_TEXT]) == .Some(.Damaged)
+}
+
+test "random texts never do worse than an error" (seed: u64) {
+    let random = std.rand.seeded(seed)
+    let read: u64 = 0
+    for _ in 0..3000 {
+        let bytes: Vec<u8> = []
+        for _ in 0..random.below(120) { bytes.push(random.next().to_u8() & 127) }
+        let noise = std.text.from_utf8(bytes) ?? ""
+        if replay_error(noise).is_none() { read += 1 }
+        // Random button changes with good check letters get past the check, up to the real rules.
+        let body: str = "bloodcade.vein.1.0000002a.90000."
+        for _ in 0..random.below(60) { body.push(letter_text(ALPHABET.byte(random.below(64)))) }
+        body.push(".")
+        if (try read_replay(sign(body))) is .Ok(replay) {
+            assert replay.to_str() == sign(body)
+            let reader = ReplayReader.new()
+            for _ in 0..500 { let _ = reader.take_step(replay) }
+        }
+    }
+    assert read == 0
+}
+
+test "a game that is too long for a replay gives none" {
+    let recorder = Recorder.new()
+    for i in 0u32..40_000 { recorder.add_step(if i % 2 == 0 { UP | RIGHT } else { LEFT }) }
+    assert recorder.keys.len() <= MAX_KEYS
+    assert recorder.to_replay("vein", 1, 1).is_none()
+    recorder.clear()
+    recorder.add_step(UP)
+    assert recorder.to_replay("vein", 1, 1).is_some()
+    for _ in 0u32..MAX_REPLAY_STEPS { recorder.add_step(UP) }
+    assert recorder.to_replay("vein", 1, 1).is_none()
+}

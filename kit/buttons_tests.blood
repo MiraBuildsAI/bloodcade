@@ -1,0 +1,58 @@
+namespace kit
+
+test "two presses between the same two steps both count, in order" {
+    let buttons = Buttons.new()
+    buttons.press(.Keyboard, UP, true)
+    buttons.press(.Keyboard, LEFT, true)
+    assert buttons.take_step() == UP
+    assert buttons.take_step() == UP | LEFT
+    assert buttons.take_step() == UP | LEFT
+}
+
+test "quick taps and swipes between two steps all count" {
+    let buttons = Buttons.new()
+    buttons.tap(.Touch, UP)
+    buttons.tap(.Touch, UP)
+    buttons.tap(.Touch, LEFT)
+    assert buttons.take_step() == UP
+    assert buttons.take_step() == 0
+    assert buttons.take_step() == UP
+    assert buttons.take_step() == LEFT
+    assert buttons.take_step() == 0
+    assert !buttons.is_waiting()
+}
+
+test "a button stays down while any source holds it" {
+    let buttons = Buttons.new()
+    buttons.press(.Keyboard, FIRE, true)
+    buttons.set(.Gamepad, FIRE)
+    buttons.press(.Keyboard, FIRE, false)
+    assert buttons.take_step() == FIRE
+    buttons.set(.Gamepad, 0)
+    assert buttons.take_step() == 0
+}
+
+test "however wildly the buttons change, each step has one press at most and nothing sticks" (seed: u64) {
+    let random = std.rand.seeded(seed)
+    let buttons = Buttons.new()
+    let before: u8 = 0
+    for _ in 0..5000 {
+        for _ in 0..random.below(12) {
+            match random.below(3) {
+                0 => buttons.set(.Gamepad, random.next().to_u8())
+                1 => buttons.tap(.Touch, (1u64 << random.below(7)).to_u8())
+                _ => buttons.press(.Keyboard, (1u64 << random.below(7)).to_u8(), random.below(2) == 0)
+            }
+        }
+        let now = buttons.take_step()
+        let pressed = now & ~before
+        assert pressed == 0 || is_single(pressed)
+        assert now & 128 == 0
+        before = now
+    }
+    buttons.set(.Gamepad, 0)
+    buttons.set(.Touch, 0)
+    buttons.set(.Keyboard, 0)
+    for _ in 0..200 { let _ = buttons.take_step() }
+    assert buttons.take_step() == 0 && !buttons.is_waiting()
+}
