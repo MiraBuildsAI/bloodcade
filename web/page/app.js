@@ -49,7 +49,7 @@ const pixelCanvas = (width, height, size) => {
   const canvas = document.createElement('canvas')
   canvas.width = width
   canvas.height = height
-  canvas.ariaHidden = 'true'
+  canvas.setAttribute('aria-hidden', 'true')
   canvas.dataset.size = size
   canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(memory(pixelsAt, width * height * 4)), width, height), 0, 0)
   fit(canvas)
@@ -92,7 +92,7 @@ while (blood.bc_find_game(page, games.length)) {
   cover.className = 'cover'
   cover.width = WIDTH
   cover.height = COVER_HEIGHT
-  cover.ariaHidden = 'true'
+  cover.setAttribute('aria-hidden', 'true')
   const title = document.createElement('span')
   setLabel(title, game.title, 3)
   const summary = document.createElement('p')
@@ -175,7 +175,7 @@ const setMusic = isOn => {
 }
 const showMute = () => {
   $('mute').replaceChildren(icon(isMuted ? 5 : 4))
-  $('mute').ariaPressed = String(!isMuted)
+  $('mute').setAttribute('aria-pressed', !isMuted)
 }
 const toggleMute = () => {
   isMuted = !isMuted
@@ -195,7 +195,7 @@ const enter = (game, isReplay) => {
   wakeAudio()
   makeTunes(game).catch(() => {})
   setLabel($('title'), isReplay ? 'Replay' : game.title)
-  $('stage').ariaLabel = game.title + '. ' + (isReplay ? 'A replay is playing. Hold any key to go faster.' : game.help)
+  $('stage').setAttribute('aria-label', game.title + '. ' + (isReplay ? 'A replay is playing. Hold any key to go faster.' : game.help))
   $('pad').hidden = !(game.buttons & 15)
   $('menu').hidden = true
   $('play').hidden = false
@@ -292,7 +292,7 @@ const showPauseButton = mode => {
   if (mode === shownMode) return
   shownMode = mode
   $('pause').replaceChildren(icon(mode === PAUSED ? 3 : 2))
-  $('pause').ariaLabel = mode === PAUSED ? 'Go on' : 'Pause'
+  $('pause').setAttribute('aria-label', mode === PAUSED ? 'Go on' : 'Pause')
   $('pause').disabled = mode === OVER
 }
 const isPlaying = () => current && (frame & 3) === RUNNING
