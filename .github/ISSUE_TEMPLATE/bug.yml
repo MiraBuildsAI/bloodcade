@@ -1,0 +1,24 @@
+name: Something went wrong
+description: A bug in a game or on the page
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: And what did you expect instead?
+    validations:
+      required: true
+  - type: textarea
+    id: replay
+    attributes:
+      label: Replay
+      description: For a bug in a game, choose "Copy replay" on the last screen and paste it here. It shows exactly what happened. It holds only the game and your button presses.
+      render: text
+  - type: input
+    id: device
+    attributes:
+      label: Browser and device
+      placeholder: Firefox 162 on a PC, or Safari on an iPhone 15
+    validations:
+      required: true

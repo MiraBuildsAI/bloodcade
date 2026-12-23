@@ -9,7 +9,7 @@ Before you send a change:
 3. If you change the rules of a game, give it the next version number, so that old replays are refused instead of going wrong.
 4. Write docs and comments in short, plain English.
 
-For a new game, open an issue first, so nobody builds it twice. The [README](README.md#add-a-game) says how to add one.
+For a new game, open an issue first, so nobody builds it twice. [How it works](docs/how-it-works.md#add-a-game) says how to add one.
 
 Everything has to be your own work: no pictures, sounds, tunes or names from existing games.
 
