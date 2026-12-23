@@ -2,6 +2,8 @@
 
 Small classic games that happen inside a body, written in [Blood](https://github.com/anomalyco/blood). You're a drop of blood with eyes, and cells and viruses take the place of the usual things.
 
+**[Play it in your browser](https://bloodcade.pages.dev)**
+
 | Vein | Clot | Platelet |
 |:---:|:---:|:---:|
 | <img src="docs/images/vein.gif" width="240" alt="A drop of blood with a long tail swims through a vessel and eats cells"> | <img src="docs/images/clot.gif" width="240" alt="Shapes with faces fall into a vessel, and a heartbeat makes every cell fall into the gaps"> | <img src="docs/images/platelet.gif" width="240" alt="A platelet throws two drops of blood up at rows of viruses"> |
@@ -16,18 +18,20 @@ The whole page is one file of 117 KB. It needs no server, loads nothing from any
 
 ## Play
 
-You need Blood 0.0.19, and Clang and LLD 19 or newer. Then:
-
-    tools/build.sh
-
-Open `build/bloodcade.html` in a browser. A double click is enough.
-
 | | Vein | Clot | Platelet |
 |---|---|---|---|
 | Keyboard | Arrow keys or WASD | Left, right and down move, up turns, `Space` drops, `C` lets the heart beat | Left and right move, `Space` lets the drop go |
 | Phone | Swipe anywhere, or use the pad | A pad, and buttons to turn, drop and beat | Drag anywhere, and tap to let the drop go |
 
 `P` or `Escape` pauses, and `M` turns the sound off. A gamepad works too: the stick or the cross, and the lowest button for the main thing.
+
+## Build it yourself
+
+You need Blood 0.0.19, and Clang and LLD 19 or newer. Then:
+
+    tools/build.sh
+
+Open `build/bloodcade.html` in a browser. A double click is enough.
 
 ## Replays
 
