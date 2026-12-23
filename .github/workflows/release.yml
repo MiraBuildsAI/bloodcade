@@ -1,0 +1,63 @@
+name: release
+
+# A tag like v0.1.0 puts that version online at https://bloodcade.pages.dev and makes a release with
+# the page in it. Started by hand, it tries everything but those two.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+env:
+  WRANGLER_VERSION: 4.176.0
+
+jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
+  publish:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      # The very file that was tested.
+      - uses: actions/download-artifact@v8
+        with:
+          name: bloodcade
+          path: tested
+      - name: Lay out the site
+        run: |
+          mkdir site
+          cp tested/bloodcade.html site/index.html
+          ls -l site
+      - name: Get the upload tool
+        run: npx --yes "wrangler@$WRANGLER_VERSION" --version
+      - name: Put the page online
+        if: github.ref_type == 'tag'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes "wrangler@$WRANGLER_VERSION" pages deploy site --project-name=bloodcade --branch=main --commit-hash="$GITHUB_SHA"
+      - name: Check that the page online is the one we tested
+        if: github.ref_type == 'tag'
+        run: |
+          for _ in $(seq 12); do
+            if curl -fsS https://bloodcade.pages.dev/ | cmp - site/index.html; then exit 0; fi
+            sleep 10
+          done
+          exit 1
+      - name: Make the release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" tested/bloodcade.html --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes

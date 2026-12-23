@@ -31,6 +31,14 @@ The menu, scores, sounds, replays, touch controls and the checks below then work
 
 `tools/check.sh` plays robot games in the built page's own module, with keys and with a dragging finger. Every frame needs the same state and the same pixels as in the native build. It also plays for an hour and a half to see that memory doesn't grow, and tries 20,000 damaged replays.
 
+## Releases
+
+Every push to `main` and every pull request runs the tests on GitHub. Only a tag puts a version online:
+
+    git tag v0.1.0 && git push origin v0.1.0
+
+`.github/workflows/release.yml` then runs all tests again, puts the tested page on https://bloodcade.pages.dev, checks that it arrived unchanged, and makes a release with the page to download.
+
 ## Size and speed
 
     tools/measure.sh    # needs node
