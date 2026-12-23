@@ -367,6 +367,7 @@ test "a finger taps places in a game that wants it, and a long press counts whil
         tap_along(mut visit, i)
         wait(mut visit, 1)
     }
+    assert visit.page.mode is .Over
     let all = taps(played(mut visit)?)
     let first = all[0].0
     assert all[0].1 == kit.Tap { x: 30, y: 40, is_long: false }
