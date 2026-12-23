@@ -8,7 +8,7 @@ impl kit.Game for Game {
             id: "platelet"
             title: "Platelet"
             summary: "Keep the drop in the vessel and knock out every virus."
-            help: "The platelet throws the drop back up. Near its middle the drop flies steeply, near its ends far to the side. Every virus since the last touch is worth more than the one before, up to 50 points. Swollen viruses burst with all around them, shells need two hits, and plaque never breaks. Catch the helpers that fall."
+            help: "Don't let the drop fall. The nearer to an end the platelet hits it, the flatter it flies. Each virus in a row is worth more. Shells need two hits, and plaque never breaks."
             version: 1
             buttons: kit.LEFT | kit.RIGHT | kit.FIRE
             actions: [kit.Action { button: kit.FIRE, label: "Go" }]

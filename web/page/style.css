@@ -35,13 +35,14 @@ h1 { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end; justify-c
   .card .cover { grid-row: 1 / 4; align-self: center; }
   .card p { font-size: 13px; line-height: 1.4; }
 }
-@media (max-height: 480px) and (min-width: 500px) {
+@media (max-height: 480px) and (min-width: 560px) {
   #menu { padding-top: 14px; }
   h1, #tagline { margin-bottom: 8px; }
-  #games { gap: 12px; margin-bottom: 14px; }
+  #games { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; max-width: none; }
   .card { grid-template: auto auto 1fr auto / 1fr; gap: 6px; }
   .card .cover { grid-row: auto; }
   .card p { font-size: 12px; line-height: 1.35; }
+  textarea { height: 64px; }
 }
 
 /* While playing nothing on the page may scroll, zoom or be selected. */
@@ -79,6 +80,11 @@ h1 { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end; justify-c
 #scores { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 14px; list-style: none; padding: 0; color: var(--y); font-size: 14px; }
 [data-layout="wide"] #panel { gap: 5px; }
 [data-layout="wide"] #panel button { min-height: 40px; padding: 6px 12px; }
+/* On a small picture, the buttons and a list of scores only just fit. */
+#panel.small { gap: 2px; padding: 4px; }
+#panel.small button { width: calc(100% - 12px); min-height: 38px; padding: 5px 12px; }
+#panel.small #scores { gap: 0 4px; font-size: 12px; line-height: 1.3; }
+#panel.small p { font-size: 12px; line-height: 1.3; }
 
 dialog { margin: auto; width: min(92vw, 520px); padding: 20px; color: var(--w); background: var(--k); border: 3px solid var(--m); border-radius: 6px; }
 dialog::backdrop { background: rgb(0 0 0 / .7); }

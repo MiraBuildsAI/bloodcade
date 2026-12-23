@@ -8,7 +8,7 @@ impl kit.Game for Game {
             id: "clot"
             title: "Clot"
             summary: "Fill rows to dissolve them. Let the heart shake the rest."
-            help: "Shapes of blood clot fall into the vessel. Move and turn them so that they fill whole rows, and those dissolve. Eight rows fill the heart. Then let it beat: every cell falls into the gaps below, and all full rows dissolve at once. More rows together are worth far more."
+            help: "Fill whole rows to dissolve them. Eight rows fill the heart. Then let it beat: every cell falls into the gaps, and all full rows dissolve. More rows at once are worth far more."
             version: 1
             buttons: kit.GAME_BUTTONS
             actions: [

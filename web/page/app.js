@@ -302,6 +302,7 @@ const layout = () => {
   $('pad').hidden = !hasPad
   $('actions').hidden = !count
   $('keys').hidden = isTouch
+  $('panel').classList.toggle('small', HEIGHT * scale / ratio < 340)
   $('stage').style.width = $('screen').style.width = WIDTH * scale / ratio + 'px'
   $('stage').style.height = $('screen').style.height = HEIGHT * scale / ratio + 'px'
   for (const canvas of document.querySelectorAll('canvas[data-size]')) fit(canvas)
