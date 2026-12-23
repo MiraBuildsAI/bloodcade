@@ -24,6 +24,9 @@ pub struct Page {
     priv buttons: kit.Buttons
     priv swipe: kit.Swipe
     priv drag: kit.Drag
+    priv pointer: kit.Pointer
+    /// Whether a long press has counted since the page last asked.
+    priv has_long_press: bool
     priv clock: kit.Clock
     priv gamepad: u8
     /// The buttons that were down in the last step.
@@ -92,6 +95,8 @@ pub fn new_page(is_calm: bool) -> Page {
         buttons: kit.Buttons.new()
         swipe: kit.Swipe.new()
         drag: kit.Drag.new()
+        pointer: kit.Pointer.new()
+        has_long_press: false
         clock: kit.Clock.new()
         gamepad: 0
         held: 0
@@ -156,7 +161,7 @@ priv fn play_round<G: kit.Game + std.Storable>(mut page: Page, steps: u32) {
         if page.mode is .Paused { break }
         play_step(mut page, mut round)
     }
-    round.draw(kit.View { best: page.scores.top(), is_calm: page.is_calm }, mut page.screen)
+    round.draw(kit.View { best: page.scores.top(), is_calm: page.is_calm, finger: page.pointer.finger() }, mut page.screen)
     if page.mode is .Paused | .Over { page.screen.dim() }
     std.hot.box_put(page.round, move round)
 }
@@ -188,8 +193,8 @@ priv fn play_step<G: kit.Game>(mut page: Page, mut round: kit.Round<G>) {
     }
     let is_fast = page.is_watching && page.held & kit.GAME_BUTTONS != 0
     for _ in 0..if is_fast { FAST_REPLAY } else { 1 } {
-        let (held, drag) = page.next_input()
-        round.step(held, drag)
+        let (held, drag, tap) = page.next_input()
+        round.step(held, drag, tap)
         page.sounds |= round.stage().sounds()
         if round.stage().is_over() {
             finish_round(mut page, round)
@@ -221,17 +226,24 @@ priv fn Page.take_pressed(mut page: Page) -> u8 {
     pressed
 }
 
-/// What the game gets to see, buttons and how far a finger drags: the player's, or the replay's.
-priv fn Page.next_input(mut page: Page) -> (u8, i8) {
+/// What the game gets to see: the buttons, how far a finger drags and where it taps. It's the player's
+/// input, or the replay's.
+priv fn Page.next_input(mut page: Page) -> (u8, i8, Option<kit.Tap>) {
     if page.is_watching && page.replay is .Some(replay) {
         let held = page.reader.take_step(replay)
-        return (held, page.reader.drag())
+        return (held, page.reader.drag(), page.reader.tap())
     }
-    (page.held, if page.playing.has_drag { page.drag.take_step() } else { 0 })
+    let drag: i8 = if page.playing.has_drag { page.drag.take_step() } else { 0 }
+    if page.pointer.wait_step() { page.has_long_press = true }
+    (page.held, drag, page.pointer.take_step())
 }
 
 /// Whether there is a game with this number. If so, `about_text` tells what it is.
 pub fn Page.find_game(mut page: Page, game: u32) -> bool { ask_game(game, mut page, .About) }
+
+/// Whether a finger taps places on the picture of the game that was found last. Then that's all it
+/// needs to play it.
+pub fn Page.has_taps(page: Page) -> bool { page.about.has_taps }
 
 /// Starts a game, or starts it over. `scores` is the text saved for it.
 pub fn Page.start(mut page: Page, game: u32, seed: u32, scores: [u8]) -> bool {
@@ -310,6 +322,8 @@ pub fn Page.pause(mut page: Page, is_paused: bool) {
 priv fn Page.forget_buttons(mut page: Page) {
     page.buttons.release_all()
     page.drag = kit.Drag.new()
+    page.pointer = kit.Pointer.new()
+    page.has_long_press = false
     page.held = 0
     page.pressed = 0
     page.sounds = 0
@@ -340,21 +354,59 @@ pub fn Page.press_action(mut page: Page, button: u8, is_down: bool) {
 /// What the lowest button of a gamepad means, and a tap on the picture.
 priv fn Page.main_button(page: Page) -> u8 { if page.mode is .Running { page.playing.main } else { kit.FIRE } }
 
-/// A finger on the picture, at a place on the page. It drags in a game that wants that, and swipes
-/// in the others. `phase` is 0 when it lands, 1 when it moves and 2 when it lifts. One pixel of the
-/// game is `size` wide on the page.
+// What a finger does, in the numbers that JavaScript uses.
+priv const FINGER_LANDS: u32 = 0
+priv const FINGER_MOVES: u32 = 1
+priv const FINGER_LIFTS: u32 = 2
+/// The browser took it away, for example for a gesture of the phone.
+priv const FINGER_LEAVES: u32 = 3
+/// Not a finger, but the right button of a mouse.
+priv const RIGHT_BUTTON: u32 = 4
+
+/// A finger or a mouse on the picture, `x`, `y` from its top left corner on the page. In a game that
+/// wants that it drags or taps, and in the others it swipes. One pixel of the game is `size` wide on
+/// the page.
 pub fn Page.move_finger(mut page: Page, phase: u32, x: f32, y: f32, size: f32) {
-    if phase == 0 {
+    if page.is_watching {
+        // Whoever watches holds the picture to go faster.
+        page.buttons.press(.Finger, kit.FIRE, page.mode is .Running && phase <= FINGER_MOVES)
+        return
+    }
+    if page.playing.has_taps && page.mode is .Running {
+        page.point(phase, x / size, y / size)
+        return
+    }
+    if phase == RIGHT_BUTTON { return }
+    if phase == FINGER_LANDS {
         page.swipe.start(x, y)
         page.drag.start(x / size)
     }
     let direction = page.swipe.move_to(x, y)
     if page.playing.has_drag { page.drag.move_to(x / size) }
     else if direction != 0 { page.buttons.tap(.Finger, direction) }
-    if phase != 2 { return }
+    if phase <= FINGER_MOVES { return }
     page.drag.finish()
-    if page.swipe.finish() { page.buttons.tap(.Finger, page.main_button()) }
+    let has_tapped = page.swipe.finish()
+    if has_tapped && phase == FINGER_LIFTS { page.buttons.tap(.Finger, page.main_button()) }
 }
+
+/// A finger or a mouse in a game with taps, at a place in the screen's own pixels.
+priv fn Page.point(mut page: Page, phase: u32, x: f32, y: f32) {
+    match phase {
+        FINGER_LANDS => page.pointer.start(x, y)
+        FINGER_MOVES => page.pointer.move_to(x, y)
+        FINGER_LIFTS => {
+            page.pointer.move_to(x, y)
+            page.pointer.finish()
+        }
+        RIGHT_BUTTON => page.pointer.press_right(x, y)
+        _ => page.pointer.cancel()
+    }
+}
+
+/// Whether a long press has counted since the last call. A phone can buzz then, because the finger
+/// covers the place.
+pub fn Page.take_long_press(mut page: Page) -> bool { std.mem.replace(mut page.has_long_press, false) }
 
 /// Moves on to the time of this frame, in milliseconds. True when the screen changed.
 pub fn Page.show_frame(mut page: Page, milliseconds: f64) -> bool {

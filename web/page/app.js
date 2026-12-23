@@ -12,7 +12,7 @@ const KEYS = {
 }
 // The same numbers as in web/page.blood.
 const TEXT = { id: 0, title: 1, summary: 2, help: 3, replay: 4, scores: 5, resultTitle: 6, result: 7, error: 8, keys: 9, fileName: 10 }
-const IDLE = 0, RUNNING = 1, PAUSED = 2, OVER = 3, WATCHING = 4, CHANGED = 8
+const IDLE = 0, RUNNING = 1, PAUSED = 2, OVER = 3, WATCHING = 4, CHANGED = 8, LONG_PRESS = 16
 
 // ---- Blood ----
 
@@ -93,7 +93,7 @@ document.querySelector('h1').append(icon(0, 4), label('bloodcade', innerWidth < 
 
 const games = []
 while (blood.bc_find_game(page, games.length)) {
-  const game = { number: games.length, id: readText(TEXT.id), title: readText(TEXT.title), help: readText(TEXT.help), keys: readText(TEXT.keys), pad: control(0, 4.5), actions: [] }
+  const game = { number: games.length, id: readText(TEXT.id), title: readText(TEXT.title), help: readText(TEXT.help), keys: readText(TEXT.keys), hasTaps: blood.bc_has_taps(page), pad: control(0, 4.5), actions: [] }
   for (let button; (button = blood.bc_action_button(page, game.actions.length)); ) {
     const canvas = control(game.actions.length + 1, 2.5)
     game.actions.push({ button, canvas })
@@ -209,7 +209,7 @@ const enter = (game, isReplay) => {
   wakeAudio()
   makeTunes(game).catch(() => {})
   setLabel($('title'), isReplay ? 'Replay' : game.title)
-  $('stage').setAttribute('aria-label', game.title + '. ' + (isReplay ? 'A replay is playing. Hold any key to go faster.' : game.help))
+  $('stage').setAttribute('aria-label', game.title + '. ' + (isReplay ? 'A replay is playing. Hold any key or the picture to go faster.' : game.help))
   $('pad').replaceChildren(...(game.pad ? [game.pad] : []))
   $('actions').replaceChildren(...game.actions.map(action => action.canvas))
   $('keys').textContent = game.keys + ', P pauses, M mutes.'
@@ -292,8 +292,9 @@ const layout = () => {
   let scale = isWide ? scaleIn(width - 2 * 150, height) : scaleIn(width, height - bar - below), hasPad = isTouch && !!current.pad
   if (isTouch && !count) {
     // Without big buttons, swiping is enough. The pad may make the picture a little smaller, but not much.
+    // Whoever taps the picture needs no other room.
     const larger = isWide ? scaleIn(width - 2 * 60, height) : scaleIn(width, height - bar)
-    if (scale < larger * 0.75) { scale = larger; hasPad = false }
+    if (current.hasTaps || scale < larger * 0.75) { scale = larger; hasPad = false }
   }
   const room = isWide ? Math.min((width - WIDTH * scale / ratio) / 2, height - 100) : height - bar - HEIGHT * scale / ratio
   for (const { canvas } of current.actions) canvas.dataset.size = count > 1 ? (room > 190 ? 3 : room > 165 ? 2.7 : room > 138 ? 2.2 : 2) : room > 110 ? 3.3 : 2.7
@@ -341,19 +342,26 @@ addEventListener('keydown', event => {
 })
 addEventListener('keyup', event => { if (KEYS[event.code]) blood.bc_key(page, KEYS[event.code], false) })
 
+// What a finger does, with the same numbers as in web/page.blood.
+const LANDS = 0, MOVES = 1, LIFTS = 2, LEAVES = 3, RIGHT_BUTTON = 4
 let finger
 const isControl = target => target.closest('button, #pad, #actions, #panel')
-const moveFinger = (phase, event) => blood.bc_finger(page, phase, event.clientX, event.clientY, $('stage').clientWidth / WIDTH)
+const moveFinger = (phase, event) => {
+  const box = $('screen').getBoundingClientRect()
+  blood.bc_finger(page, phase, event.clientX - box.x, event.clientY - box.y, box.width / WIDTH)
+}
 $('play').addEventListener('pointerdown', event => {
   if (finger !== undefined || isControl(event.target)) return
+  // On a Mac, a click with Control is a right click.
+  if (event.button === 2 || event.ctrlKey) return moveFinger(RIGHT_BUTTON, event)
   finger = event.pointerId
-  moveFinger(0, event)
+  moveFinger(LANDS, event)
 })
-addEventListener('pointermove', event => { if (event.pointerId === finger) moveFinger(1, event) })
+addEventListener('pointermove', event => { if (event.pointerId === finger) moveFinger(MOVES, event) })
 for (const name of ['pointerup', 'pointercancel']) addEventListener(name, event => {
   if (event.pointerId !== finger) return
   finger = undefined
-  moveFinger(2, event)
+  moveFinger(name === 'pointerup' ? LIFTS : LEAVES, event)
 })
 
 /// Calls `move` for each thumb on a control: when it lands, moves and lifts.
@@ -477,10 +485,11 @@ const showFrame = time => {
   const mode = frame & 3
   if (frame & CHANGED) screen.putImageData(image(HEIGHT), 0, 0)
   if (!current) drawCovers(Math.floor(time * 0.06))
+  if (frame & LONG_PRESS) navigator.vibrate?.(15)
   playSounds(blood.bc_sounds(page) >>> 0)
   setMusic(mode === RUNNING)
   showPauseButton(mode)
-  if (mode === PAUSED) showPanel('paused', 'Paused', frame & WATCHING ? 'Hold any key to go faster.' : current.help, ['resume', ...(frame & WATCHING ? [] : ['again']), 'leave'])
+  if (mode === PAUSED) showPanel('paused', 'Paused', frame & WATCHING ? 'Hold any key or the picture to go faster.' : current.help, ['resume', ...(frame & WATCHING ? [] : ['again']), 'leave'])
   else if (mode === OVER) showOver(!!(frame & WATCHING))
   else if (shownPanel) hidePanel()
   const pressed = blood.bc_menu_buttons(page)

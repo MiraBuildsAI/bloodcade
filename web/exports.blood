@@ -10,6 +10,7 @@ namespace web
 /// In what `bc_frame` answers: the mode is in the lowest two bits.
 priv const FRAME_WATCHING: u32 = 4
 priv const FRAME_CHANGED: u32 = 8
+priv const FRAME_LONG_PRESS: u32 = 16
 
 @export("bc_open")
 pub fn c_open(is_calm: bool) -> u64 { std.hot.box_new(new_page(is_calm)) }
@@ -25,10 +26,11 @@ pub fn c_find_game(handle: u64, game: u32) -> bool {
     std.hot.with_box_mut<Page, bool>(handle) { mut page => page.find_game(game) }
 }
 
-/// The buttons that the game found last uses, one bit for each.
-@export("bc_game_buttons")
-pub fn c_game_buttons(handle: u64) -> u32 {
-    std.hot.with_box_mut<Page, u32>(handle) { mut page => page.about.buttons.to_u32() }
+/// Whether a finger does all there is to do in the game that was found last by tapping the picture. Then
+/// it needs no room beside or below it.
+@export("bc_has_taps")
+pub fn c_has_taps(handle: u64) -> bool {
+    std.hot.with_box_mut<Page, bool>(handle) { mut page => page.has_taps() }
 }
 
 /// The best score in a saved text.
@@ -74,8 +76,9 @@ pub fn c_frame(handle: u64, milliseconds: f64, mut pixels: [u32]) -> u32 {
     if has_changed { page.screen.to_canvas(mut pixels) }
     let mode: u32 = match page.mode { .Idle => 0, .Running => 1, .Paused => 2, .Over => 3 }
     let watching = if page.is_watching { FRAME_WATCHING } else { 0 }
+    let long_press = if page.take_long_press() { FRAME_LONG_PRESS } else { 0 }
     std.hot.box_put(handle, move page)
-    mode | watching | (if has_changed { FRAME_CHANGED } else { 0 })
+    mode | watching | long_press | (if has_changed { FRAME_CHANGED } else { 0 })
 }
 
 /// The sounds that started since the last call, one bit for each.

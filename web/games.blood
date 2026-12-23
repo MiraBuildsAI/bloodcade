@@ -10,6 +10,7 @@ priv fn ask_game(game: u32, mut page: Page, task: Task) -> bool {
         0 => run_task<vein.Game>(mut page, task)
         1 => run_task<clot.Game>(mut page, task)
         2 => run_task<platelet.Game>(mut page, task)
+        3 => run_task<scan.Game>(mut page, task)
         _ => return false
     }
     true

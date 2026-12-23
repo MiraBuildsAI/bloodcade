@@ -49,7 +49,7 @@ test "the page knows its games by number and by name" {
         ids.push(id)
         game += 1
     }
-    assert game == 3
+    assert game == GAMES.len().to_u32()
     assert page.find_id("nothing").is_none()
     assert !page.start(game, 1, "")
     assert page.mode is .Idle
@@ -130,11 +130,13 @@ test "a file with a replay is named after its game and its points" {
     // Looking at another game or refusing a replay changes nothing about it.
     assert visit.page.find_game(2) && !visit.page.watch("${text}x", "")
     assert visit.page.text(TEXT_FILE_NAME) == "bloodcade-vein-0.txt"
-    for (game, id) in [(0u32, "vein"), (1, "clot"), (2, "platelet")] {
-        assert visit.page.start(game, 4, "")
+    for id in GAMES {
+        assert visit.page.start(number_of(id), 4, "")
         visit.page.play_robot(1500)
-        for _ in 0..20_000 {
+        for i in 0..20_000 {
             if visit.page.mode is .Over { break }
+            // A game with taps waits for the player for ever.
+            if id == "scan" { tap_along(mut visit, i) }
             wait(mut visit, 1)
         }
         assert visit.page.mode is .Over && visit.page.score > 0
@@ -200,6 +202,23 @@ test "a gamepad button that is still held doesn't count again in the menu" {
     visit.page.read_gamepad(1, 0.0, 0.0)
     wait(mut visit, 1)
     assert visit.page.take_menu_buttons() == kit.FIRE
+}
+
+/// All games, in the order of the menu.
+priv const GAMES: [str; 4] = ["vein", "clot", "platelet", "scan"]
+
+/// A finger that lands on a pixel of the game, stays for some steps and lifts. One pixel is two wide on
+/// the page.
+priv fn touch(mut visit: Visit, x: i32, y: i32, steps: u64) {
+    let (at_x, at_y) = (x.to_f32() * 2.0, y.to_f32() * 2.0)
+    visit.page.move_finger(0, at_x, at_y, 2.0)
+    wait(mut visit, steps)
+    visit.page.move_finger(2, at_x, at_y, 2.0)
+}
+
+/// A short tap on each cell of Scan, one after the other. Sooner or later that ends a game.
+priv fn tap_along(mut visit: Visit, tap: u64) {
+    touch(mut visit, (tap % 8 * 18).to_i32(), (tap / 8 % 10 * 18).to_i32(), 2)
 }
 
 /// The number of the game with this name.
@@ -305,9 +324,114 @@ test "a finger drags in a game that wants it, and swipes in the others" {
     assert swiped
 }
 
-test "a finger with broken numbers does no harm" {
+/// The taps in a replay, each with its step.
+priv fn taps(replay: kit.Replay) -> Vec<(u32, kit.Tap)> {
+    let reader = kit.ReplayReader.new()
+    let all: Vec<(u32, kit.Tap)> = []
+    for step in 0..replay.steps {
+        let held = reader.take_step(replay)
+        assert held == 0 && reader.drag() == 0
+        if reader.tap() is .Some(tap) { all.push((step, tap)) }
+    }
+    all
+}
+
+test "a finger taps places in a game that wants it, and a long press counts while it is down" {
     let visit = visit()
-    assert visit.page.start(number_of("platelet"), 5, "")
+    assert visit.page.start(number_of("scan"), 5, "")
+    wait(mut visit, 2)
+    touch(mut visit, 30, 40, 5)
+    wait(mut visit, 3)
+    assert !visit.page.take_long_press()
+    // It counts after 18 steps, and not again.
+    touch(mut visit, 50, 60, 17)
+    assert !visit.page.take_long_press()
+    touch(mut visit, 70, 80, 18)
+    assert visit.page.take_long_press() && !visit.page.take_long_press()
+    touch(mut visit, 50, 61, 100)
+    assert visit.page.take_long_press()
+    // The right button of a mouse needs no time.
+    visit.page.move_finger(4, 180.0, 200.0, 2.0)
+    wait(mut visit, 3)
+    // One that slips far, one that the browser takes away, and one beside the picture do nothing.
+    visit.page.move_finger(0, 180.0, 200.0, 2.0)
+    visit.page.move_finger(1, 220.0, 200.0, 2.0)
+    visit.page.move_finger(2, 180.0, 200.0, 2.0)
+    visit.page.move_finger(0, 180.0, 200.0, 2.0)
+    visit.page.move_finger(3, 180.0, 200.0, 2.0)
+    touch(mut visit, -3, 20, 2)
+    touch(mut visit, 20, 193, 2)
+    wait(mut visit, 3)
+    for i in 0..5000 {
+        if visit.page.mode is .Over { break }
+        tap_along(mut visit, i)
+        wait(mut visit, 1)
+    }
+    let all = taps(played(mut visit)?)
+    let first = all[0].0
+    assert all[0].1 == kit.Tap { x: 30, y: 40, is_long: false }
+    assert all[1] == (first + 3 + 17 + 17, kit.Tap { x: 70, y: 80, is_long: true })
+    assert all[2] == (first + 3 + 17 + 18 + 17, kit.Tap { x: 50, y: 61, is_long: true })
+    assert all[3] == (first + 3 + 17 + 18 + 100, kit.Tap { x: 90, y: 100, is_long: true })
+    assert all[4] == (first + 3 + 17 + 18 + 100 + 3 + 4 + 3 + 2, kit.Tap { x: 0, y: 0, is_long: false })
+}
+
+test "a finger on the picture makes a replay go faster until it lifts" {
+    let visit = visit()
+    play_short_game(mut visit, 3)
+    let text = visit.page.text(TEXT_REPLAY)
+    assert visit.page.watch(text, "")
+    wait(mut visit, 5)
+    assert visit.page.held == 0
+    visit.page.move_finger(0, 100.0, 100.0, 2.0)
+    wait(mut visit, 5)
+    assert visit.page.held == kit.FIRE
+    visit.page.move_finger(1, 100.0, 180.0, 2.0)
+    wait(mut visit, 1)
+    assert visit.page.held == kit.FIRE
+    visit.page.move_finger(2, 100.0, 180.0, 2.0)
+    wait(mut visit, 5)
+    assert visit.page.held == 0
+    // A finger that is still down at the end presses nothing in the menu.
+    visit.page.move_finger(0, 100.0, 100.0, 2.0)
+    while !(visit.page.mode is .Over) { wait(mut visit, 1) }
+    let _ = visit.page.take_menu_buttons()
+    visit.page.move_finger(2, 100.0, 100.0, 2.0)
+    wait(mut visit, 5)
+    assert visit.page.held == 0 && visit.page.take_menu_buttons() == 0
+}
+
+test "a finger that was down before a pause taps nothing after it" {
+    let first = visit()
+    let other = visit()
+    assert first.page.start(number_of("scan"), 5, "") && other.page.start(number_of("scan"), 5, "")
+    first.page.move_finger(0, 100.0, 100.0, 2.0)
+    rest_a_while(mut first)
+    first.page.move_finger(2, 100.0, 100.0, 2.0)
+    wait(mut first, 30)
+    assert !first.page.take_long_press()
+    // The same as if nobody had touched anything.
+    rest_a_while(mut other)
+    wait(mut other, 30)
+    assert other.page.state_hash() == first.page.state_hash()
+}
+
+/// Plays for a moment, pauses and goes on.
+priv fn rest_a_while(mut visit: Visit) {
+    wait(mut visit, 10)
+    visit.page.pause(true)
+    wait(mut visit, 10)
+    visit.page.pause(false)
+    wait(mut visit, 30)
+}
+
+test "a finger with broken numbers does no harm" {
+    for id in ["platelet", "scan"] { break_finger(id) }
+}
+
+priv fn break_finger(id: str) {
+    let visit = visit()
+    assert visit.page.start(number_of(id), 5, "")
     let zero: f32 = 0.0
     let numbers: [f32; 7] = [zero / zero, 1.0 / zero, -1.0 / zero, 3.0e38, -3.0e38, zero, 100.0]
     for x in numbers {
@@ -325,7 +449,11 @@ test "a finger with broken numbers does no harm" {
     // Afterwards everything works as before.
     visit.page.pause(true)
     visit.page.pause(false)
-    for _ in 0..10_000 { if visit.page.mode is .Running { wait(mut visit, 1) } }
+    for i in 0..10_000 {
+        if visit.page.mode is .Over { break }
+        if id == "scan" { tap_along(mut visit, i) }
+        wait(mut visit, 1)
+    }
     let replay = visit.page.text(TEXT_REPLAY)
     assert visit.page.watch(replay, "")
 }
@@ -347,7 +475,7 @@ test "nothing a finger did before the start or in a pause moves anything later" 
 
 test "the lowest button of a gamepad means the game's main button, and choosing in a menu" {
     let visit = visit()
-    for (id, main) in [("vein", kit.FIRE), ("clot", kit.UP), ("platelet", kit.FIRE)] {
+    for (id, main) in [("vein", kit.FIRE), ("clot", kit.UP), ("platelet", kit.FIRE), ("scan", kit.FIRE)] {
         assert visit.page.start(number_of(id), 5, "")
         visit.page.read_gamepad(1, 0.0, 0.0)
         wait(mut visit, 2)
@@ -374,6 +502,7 @@ test "each game shows only the controls it uses" {
         ("vein", kit.DIRECTIONS, 0u64)
         ("clot", kit.LEFT | kit.RIGHT | kit.DOWN, 3)
         ("platelet", 0, 1)
+        ("scan", 0, 0)
     ] {
         assert page.find_game(number_of(id))
         assert page.about.pad() == pad && page.about.actions.len() == actions
@@ -388,13 +517,13 @@ test "each game shows only the controls it uses" {
             assert page.draw_control(i.to_u32() + 1)
         }
         assert !page.draw_control(actions.to_u32() + 1)
-        // With the finger that drags, everything the game uses can be done by touch.
-        assert seen == page.about.buttons || page.about.has_drag
+        // With a finger that drags or taps, everything the game uses can be done by touch.
+        assert seen == page.about.buttons || page.about.has_drag || page.has_taps()
     }
 }
 
 test "playing asks for no memory" {
-    for game in 0u32..3 {
+    for game in 0u32..GAMES.len().to_u32() {
         let visit = visit()
         assert visit.page.start(game, 11, "")
         visit.page.play_robot(2000)
@@ -404,6 +533,7 @@ test "playing asks for no memory" {
         let frames: u32 = 0
         for step in 0..600 {
             visit.page.buttons.set(.Keyboard, if step % 20 < 5 { kit.LEFT } else { 0 })
+            if step % 50 == 0 { touch(mut visit, 20, 30, 3) }
             wait(mut visit, 1)
             visit.page.write_pixels(mut pixels)
             let _ = visit.page.take_sounds()
@@ -437,7 +567,7 @@ test "sounds and music come out in pieces, the same as in one" {
     let sound: u32 = 0
     while page.load_tune(0, .Some(sound)) > 0 { sound += 1 }
     assert sound >= 4
-    assert page.load_tune(5, .Some(0)) == 0
+    assert page.load_tune(GAMES.len().to_u32(), .Some(0)) == 0
     let length = page.load_tune(0, .None)
     let whole: Vec<f32> = Vec.filled(length, 0.0)
     page.fill_samples(mut whole)
