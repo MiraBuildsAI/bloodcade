@@ -2,6 +2,12 @@
 
 A pack of small classic games that run on one web page, written in [Blood](https://github.com/anomalyco/blood). The games happen inside a body: you're a drop of blood with eyes, and cells and viruses take the place of the usual things.
 
+<p align="center">
+  <img src="docs/images/vein.gif" width="288" alt="A game of Vein: a drop of blood with eyes and a long tail swims through a vessel and eats cells">
+  <img src="docs/images/phone.png" width="177" alt="The same game on a phone, with a round pad below the picture">
+  <img src="docs/images/menu.png" width="336" alt="The menu with the game Vein and a button to watch a replay">
+</p>
+
 The whole page is one file of 76 KB. It needs no server, loads nothing from anywhere, and works offline.
 
 The first game is **Vein**, our Snake: swim through a blood vessel, eat cells and grow, and don't hit the wall or yourself. A cell is fresh when it appears and worth 5 points, and it fades to 1 point if you take the long way round.
