@@ -106,9 +106,10 @@ while (blood.bc_find_game(page, games.length)) {
   const title = document.createElement('span')
   title.className = 'name'
   setLabel(title, game.title, 3)
-  const summary = document.createElement('p')
+  const summary = document.createElement('span')
+  summary.className = 'summary'
   summary.textContent = readText(TEXT.summary)
-  const best = document.createElement('p')
+  const best = document.createElement('span')
   best.className = 'best'
   card.append(cover, title, summary, best)
   card.addEventListener('click', () => start(game))
@@ -121,7 +122,8 @@ while (blood.bc_find_game(page, games.length)) {
 const showBest = () => {
   for (const game of games) {
     const best = blood.bc_best_score(textAt, write(textAt, 200, load('scores.' + game.id)))
-    game.best.textContent = best ? 'Best: ' + best : ''
+    game.best.textContent = best ? 'Best ' + best : 'Not played yet'
+    game.best.classList.toggle('none', !best)
   }
 }
 
@@ -348,11 +350,24 @@ const showPauseButton = mode => {
   $('pause').disabled = mode === OVER
 }
 const isPlaying = () => current && (frame & 3) === RUNNING
-const moveFocus = by => {
+/// Moves the focus to the button beside this one, or up or down to the nearest one in the next row.
+const moveFocus = direction => {
   const root = $('replay-dialog').open ? $('replay-dialog') : current ? $('panel') : $('menu')
   const buttons = [...root.querySelectorAll('button')].filter(button => button.offsetParent)
-  const at = buttons.indexOf(document.activeElement)
-  buttons[at < 0 ? 0 : (at + by + buttons.length) % buttons.length]?.focus()
+  const at = buttons.indexOf(document.activeElement), by = direction & (DOWN | RIGHT) ? 1 : -1
+  let next = buttons[at < 0 ? 0 : (at + by + buttons.length) % buttons.length]
+  if (at >= 0 && root === $('menu') && direction & (UP | DOWN)) {
+    next = buttons.at(by < 0 ? -1 : 0)
+    const place = button => { const box = button.getBoundingClientRect(); return [box.x + box.width / 2, box.y] }
+    const [x, y] = place(buttons[at])
+    let least = Infinity
+    for (const button of buttons) {
+      const [otherX, otherY] = place(button), rows = (otherY - y) * by
+      const distance = rows * 100 + Math.abs(otherX - x)
+      if (rows > 10 && distance < least) { least = distance; next = button }
+    }
+  }
+  next?.focus({ focusVisible: true })
 }
 addEventListener('keydown', event => {
   wakeAudio()
@@ -521,8 +536,7 @@ const showFrame = time => {
   else if (shownPanel) hidePanel()
   const pressed = blood.bc_menu_buttons(page)
   if (pressed) touchedAt = time
-  if (pressed & (UP | LEFT)) moveFocus(-1)
-  if (pressed & (DOWN | RIGHT)) moveFocus(1)
+  for (const direction of [UP, DOWN, LEFT, RIGHT]) if (pressed & direction) moveFocus(direction)
   if (pressed & FIRE) document.activeElement?.click()
 }
 const run = time => {
