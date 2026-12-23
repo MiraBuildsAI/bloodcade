@@ -2,7 +2,7 @@
 
 Small classic games that happen inside a body, written in [Blood](https://github.com/anomalyco/blood). You're a drop of blood with eyes, and cells and viruses take the place of the usual things.
 
-**[Play it in your browser](https://bloodcade.pages.dev)**
+**Play it in your browser: [bloodcade.pages.dev](https://bloodcade.pages.dev)**
 
 | Vein | Clot | Platelet |
 |:---:|:---:|:---:|

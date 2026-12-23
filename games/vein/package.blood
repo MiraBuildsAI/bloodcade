@@ -1,6 +1,6 @@
 /// Vein: a drop of blood swims through a vessel, eats cells and grows.
 Package {
     name: "vein"
-    version: "0.1.0"
+    version: "0.1.1"
     deps: [Dep { name: "kit", source: .Path { path: "../../kit" }, caps: [.Fs] }]
 }

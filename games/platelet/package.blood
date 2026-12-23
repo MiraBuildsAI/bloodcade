@@ -1,6 +1,6 @@
 /// Platelet: a platelet keeps a drop of blood in the vessel, and the drop knocks out viruses.
 Package {
     name: "platelet"
-    version: "0.1.0"
+    version: "0.1.1"
     deps: [Dep { name: "kit", source: .Path { path: "../../kit" }, caps: [.Fs] }]
 }

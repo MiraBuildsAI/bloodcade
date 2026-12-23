@@ -2,7 +2,7 @@
 /// `tools.measure` prints times. The scripts beside this file run them.
 Package {
     name: "tools"
-    version: "0.1.0"
+    version: "0.1.1"
     entry: "tools.main"
     deps: [
         Dep { name: "kit", source: .Path { path: "../kit" }, caps: [.Fs] }
