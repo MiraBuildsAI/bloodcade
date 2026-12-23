@@ -9,7 +9,8 @@
 /// the numbers around it go down, and a number that reaches 0 opens everything around it. That can
 /// bring other numbers of 0 to light, and so on. The cells of such a chain open in waves, and each wave
 /// is worth a point more for each cell than the one before. So it matters in which order the viruses
-/// go. The first cell of a board is luck, so all that opens with it is worth one point each. A white cell that finds no virus is lost, and there are only two more of them than viruses.
+/// go. The first cell of a board is luck, so all that opens with it is worth one point each. A white
+/// cell that finds no virus is lost, and there are only two more of them than viruses.
 ///
 /// `boards.blood` hides the viruses so that nobody ever has to guess.
 namespace scan
