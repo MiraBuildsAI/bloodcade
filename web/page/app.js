@@ -3,15 +3,15 @@
 (async () => {
 'use strict'
 const $ = id => document.getElementById(id)
-const WIDTH = 144, HEIGHT = 192, COVER_HEIGHT = 96, SAMPLE_RATE = 24000
+const WIDTH = 144, HEIGHT = 192, COVER_HEIGHT = 96, CONTROL_SIZE = 29, SAMPLE_RATE = 24000
 // The same numbers as in kit/buttons.blood.
 const UP = 1, DOWN = 2, LEFT = 4, RIGHT = 8, FIRE = 16, EXTRA = 32, PAUSE = 64
 const KEYS = {
   ArrowUp: UP, KeyW: UP, ArrowDown: DOWN, KeyS: DOWN, ArrowLeft: LEFT, KeyA: LEFT, ArrowRight: RIGHT, KeyD: RIGHT,
-  Space: FIRE, Enter: FIRE, NumpadEnter: FIRE, KeyX: FIRE, ShiftLeft: EXTRA, ShiftRight: EXTRA, KeyC: EXTRA, KeyP: PAUSE, Escape: PAUSE,
+  Space: FIRE, Enter: FIRE, NumpadEnter: FIRE, KeyX: FIRE, ShiftLeft: EXTRA, ShiftRight: EXTRA, KeyC: EXTRA, KeyZ: EXTRA, KeyP: PAUSE, Escape: PAUSE,
 }
 // The same numbers as in web/page.blood.
-const TEXT = { id: 0, title: 1, summary: 2, help: 3, replay: 4, scores: 5, resultTitle: 6, result: 7, error: 8 }
+const TEXT = { id: 0, title: 1, summary: 2, help: 3, replay: 4, scores: 5, resultTitle: 6, result: 7, error: 8, keys: 9 }
 const IDLE = 0, RUNNING = 1, PAUSED = 2, OVER = 3, WATCHING = 4, CHANGED = 8
 
 // ---- Blood ----
@@ -21,7 +21,7 @@ const unpacked = new Response(new Blob([packed]).stream().pipeThrough(new Decomp
 const blood = (await WebAssembly.instantiate(await unpacked.arrayBuffer(), {})).instance.exports
 blood.__wasm_call_ctors?.()
 
-const PIXEL_BYTES = WIDTH * HEIGHT * 4, TEXT_BYTES = 80000, SAMPLE_COUNT = 4096
+const PIXEL_BYTES = WIDTH * HEIGHT * 4, TEXT_BYTES = 140000, SAMPLE_COUNT = 4096
 const pixelsAt = blood.blood_alloc(PIXEL_BYTES, 16) >>> 0
 const textAt = blood.blood_alloc(TEXT_BYTES, 16) >>> 0
 const savedAt = blood.blood_alloc(256, 16) >>> 0
@@ -67,6 +67,14 @@ const icon = (number, size = 2) => {
   const measures = blood.bc_icon(number, pixelsAt, PIXEL_BYTES / 4)
   return pixelCanvas(measures >> 8, measures & 255, size)
 }
+/// The round pad, or one of the big buttons, of the game that was found last. See web/icons.blood.
+const control = (number, size) => {
+  if (blood.bc_draw_control(page, number, pixelsAt, PIXEL_BYTES / 4)) {
+    const all = new Uint32Array(blood.memory.buffer, pixelsAt, WIDTH * CONTROL_SIZE)
+    for (let y = 1; y < CONTROL_SIZE; y++) all.copyWithin(y * CONTROL_SIZE, y * WIDTH, y * WIDTH + CONTROL_SIZE)
+    return pixelCanvas(CONTROL_SIZE, CONTROL_SIZE, size)
+  }
+}
 /// Shows text in the pixel font, and the same text to screen readers.
 const setLabel = (element, text, size, color) => {
   const spoken = document.createElement('span')
@@ -78,13 +86,16 @@ const setLabel = (element, text, size, color) => {
 for (const element of document.querySelectorAll('[data-label]')) setLabel(element, element.dataset.label)
 for (const element of document.querySelectorAll('[data-icon]')) element.append(icon(+element.dataset.icon))
 document.querySelector('h1').append(icon(0, 4), label('bloodcade', innerWidth < 480 ? 4 : 6))
-$('pad').append(icon(6, 5))
 
 // ---- The menu ----
 
 const games = []
 while (blood.bc_find_game(page, games.length)) {
-  const game = { number: games.length, id: readText(TEXT.id), title: readText(TEXT.title), help: readText(TEXT.help), buttons: blood.bc_game_buttons(page) }
+  const game = { number: games.length, id: readText(TEXT.id), title: readText(TEXT.title), help: readText(TEXT.help), keys: readText(TEXT.keys), pad: control(0, 4.5), actions: [] }
+  for (let button; (button = blood.bc_action_button(page, game.actions.length)); ) {
+    const canvas = control(game.actions.length + 1, 2.5)
+    game.actions.push({ button, canvas })
+  }
   const card = document.createElement('button')
   card.type = 'button'
   card.className = 'card'
@@ -94,6 +105,7 @@ while (blood.bc_find_game(page, games.length)) {
   cover.height = COVER_HEIGHT
   cover.setAttribute('aria-hidden', 'true')
   const title = document.createElement('span')
+  title.className = 'name'
   setLabel(title, game.title, 3)
   const summary = document.createElement('p')
   summary.textContent = readText(TEXT.summary)
@@ -187,7 +199,7 @@ const toggleMute = () => {
 // ---- Playing ----
 
 const screen = $('screen').getContext('2d', { alpha: false })
-let current, frame = IDLE, shownMode = IDLE, shownPanel = '', lastReplay = ''
+let current, frame = IDLE, shownMode = IDLE, shownPanel = '', shownAt = 0, lastReplay = ''
 const seed = () => crypto.getRandomValues(new Uint32Array(1))[0]
 
 const enter = (game, isReplay) => {
@@ -196,7 +208,9 @@ const enter = (game, isReplay) => {
   makeTunes(game).catch(() => {})
   setLabel($('title'), isReplay ? 'Replay' : game.title)
   $('stage').setAttribute('aria-label', game.title + '. ' + (isReplay ? 'A replay is playing. Hold any key to go faster.' : game.help))
-  $('pad').hidden = !(game.buttons & 15)
+  $('pad').replaceChildren(...(game.pad ? [game.pad] : []))
+  $('actions').replaceChildren(...game.actions.map(action => action.canvas))
+  $('keys').textContent = game.keys + ', P pauses, M mutes.'
   $('menu').hidden = true
   $('play').hidden = false
   layout()
@@ -235,6 +249,7 @@ const hidePanel = () => {
 const showPanel = (name, title, text, buttons) => {
   if (shownPanel === name) return
   shownPanel = name
+  shownAt = name === 'paused' ? 0 : performance.now()
   setLabel($('panel-title'), title, 3)
   $('panel-text').textContent = text
   $('scores').replaceChildren()
@@ -260,30 +275,36 @@ const showOver = isWatching => {
   }
 }
 
-/// Makes each pixel of the game as big as fits, as a whole number of the screen's own pixels.
+/// Makes each pixel of the game as big as fits, as a whole number of the screen's own pixels, and
+/// leaves room for thumbs on a touch screen: below the picture, or beside it when the screen is wide.
 const layout = () => {
-  for (const canvas of document.querySelectorAll('canvas[data-size]')) fit(canvas)
-  if ($('play').hidden) return
+  if ($('play').hidden) { for (const canvas of document.querySelectorAll('canvas[data-size]')) fit(canvas); return }
   const ratio = devicePixelRatio || 1, box = $('play').getBoundingClientRect(), style = getComputedStyle($('play'))
   const width = box.width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
   const height = box.height - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
-  const isTouch = matchMedia('(any-pointer: coarse)').matches, needsPad = isTouch && !!(current?.buttons & 15)
-  const isWide = isTouch && width > height, bar = isWide ? 0 : 52, below = isTouch ? 0 : 44
+  const isTouch = matchMedia('(any-pointer: coarse)').matches, isWide = isTouch && width > height
+  const count = isTouch ? current.actions.length : 0, bar = isWide ? 0 : 52
   const scaleIn = (w, h) => Math.max(1, Math.floor(Math.min(w / WIDTH, h / HEIGHT) * ratio))
-  let scale = scaleIn(isWide ? width - 2 * 60 : width, height - bar - below), hasPad = needsPad
-  if (needsPad) {
-    // The pad may make the picture a little smaller, but not much. Swiping works without it.
-    const smaller = isWide ? scaleIn(width - 2 * 150, height) : scaleIn(width, height - bar - 150)
-    if (smaller >= scale * 0.75) scale = smaller
-    else hasPad = false
+  // The room that thumbs need: two rows of buttons, or one, or only the pad.
+  const below = !isTouch ? 44 : count > 1 ? 117 : count ? 92 : 150
+  let scale = isWide ? scaleIn(width - 2 * 150, height) : scaleIn(width, height - bar - below), hasPad = isTouch && !!current.pad
+  if (isTouch && !count) {
+    // Without big buttons, swiping is enough. The pad may make the picture a little smaller, but not much.
+    const larger = isWide ? scaleIn(width - 2 * 60, height) : scaleIn(width, height - bar)
+    if (scale < larger * 0.75) { scale = larger; hasPad = false }
   }
+  const room = isWide ? Math.min((width - WIDTH * scale / ratio) / 2, height - 100) : height - bar - HEIGHT * scale / ratio
+  for (const { canvas } of current.actions) canvas.dataset.size = count > 1 ? (room > 190 ? 3 : room > 165 ? 2.7 : room > 138 ? 2.2 : 2) : room > 110 ? 3.3 : 2.7
+  if (current.pad) current.pad.dataset.size = count && room < 165 ? 4 : 4.5
   $('play').dataset.layout = isWide ? 'wide' : 'tall'
-  $('play').dataset.pad = hasPad ? 'yes' : 'no'
+  $('play').dataset.thumbs = hasPad || count ? 'yes' : 'no'
   $('play').style.setProperty('--stage-width', WIDTH * scale / ratio + 'px')
   $('pad').hidden = !hasPad
+  $('actions').hidden = !count
   $('keys').hidden = isTouch
   $('stage').style.width = $('screen').style.width = WIDTH * scale / ratio + 'px'
   $('stage').style.height = $('screen').style.height = HEIGHT * scale / ratio + 'px'
+  for (const canvas of document.querySelectorAll('canvas[data-size]')) fit(canvas)
 }
 
 // ---- Buttons ----
@@ -318,26 +339,50 @@ addEventListener('keydown', event => {
 addEventListener('keyup', event => { if (KEYS[event.code]) blood.bc_key(page, KEYS[event.code], false) })
 
 let finger
-const isControl = target => target.closest('button, #pad, #panel')
+const isControl = target => target.closest('button, #pad, #actions, #panel')
+const moveFinger = (phase, event) => blood.bc_finger(page, phase, event.clientX, event.clientY, $('stage').clientWidth / WIDTH)
 $('play').addEventListener('pointerdown', event => {
   if (finger !== undefined || isControl(event.target)) return
   finger = event.pointerId
-  blood.bc_finger(page, 0, event.clientX, event.clientY)
+  moveFinger(0, event)
 })
-addEventListener('pointermove', event => { if (event.pointerId === finger) blood.bc_finger(page, 1, event.clientX, event.clientY) })
+addEventListener('pointermove', event => { if (event.pointerId === finger) moveFinger(1, event) })
 for (const name of ['pointerup', 'pointercancel']) addEventListener(name, event => {
   if (event.pointerId !== finger) return
   finger = undefined
-  blood.bc_finger(page, 2, event.clientX, event.clientY)
+  moveFinger(2, event)
 })
 
-const pad = event => {
-  const box = $('pad').getBoundingClientRect(), isDown = event.type === 'pointerdown' || event.type === 'pointermove'
-  if (event.type === 'pointerdown') { $('pad').setPointerCapture(event.pointerId); navigator.vibrate?.(8) }
-  if (event.type === 'pointermove' && !$('pad').hasPointerCapture(event.pointerId)) return
-  blood.bc_pad(page, (event.clientX - box.x) / box.width * 2 - 1, (event.clientY - box.y) / box.height * 2 - 1, isDown)
+/// Calls `move` for each thumb on a control: when it lands, moves and lifts.
+const watchThumbs = (element, move) => {
+  for (const name of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) element.addEventListener(name, event => {
+    if (name === 'pointerdown') { element.setPointerCapture(event.pointerId); navigator.vibrate?.(8) }
+    if (name === 'pointermove' && !element.hasPointerCapture(event.pointerId)) return
+    move(event, name === 'pointerdown', name === 'pointerdown' || name === 'pointermove')
+  })
 }
-for (const name of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) $('pad').addEventListener(name, pad)
+watchThumbs($('pad'), (event, isNew, isDown) => {
+  const box = current.pad.getBoundingClientRect()
+  blood.bc_pad(page, (event.clientX - box.x) / box.width * 2 - 1, (event.clientY - box.y) / box.height * 2 - 1, isDown)
+})
+/// Which big button each thumb holds. A thumb beside them means the nearest one, and it stays with
+/// that one until it lifts.
+const thumbs = new Map()
+watchThumbs($('actions'), (event, isNew, isDown) => {
+  if (isNew) {
+    const distance = ({ canvas }) => {
+      const box = canvas.getBoundingClientRect()
+      return Math.hypot(event.clientX - box.x - box.width / 2, event.clientY - box.y - box.height / 2)
+    }
+    thumbs.set(event.pointerId, current.actions.reduce((a, b) => distance(b) < distance(a) ? b : a))
+  } else if (isDown) return
+  const action = thumbs.get(event.pointerId)
+  if (!action) return
+  if (!isDown) thumbs.delete(event.pointerId)
+  const isHeld = [...thumbs.values()].includes(action)
+  action.canvas.classList.toggle('down', isHeld)
+  blood.bc_action(page, action.button, isHeld)
+})
 // Some phones still scroll or zoom unless these are stopped too.
 $('play').addEventListener('touchmove', event => event.preventDefault(), { passive: false })
 $('play').addEventListener('gesturestart', event => event.preventDefault())
@@ -352,6 +397,8 @@ const readGamepad = () => {
   blood.bc_gamepad(page, down, found?.axes[0] ?? 0, found?.axes[1] ?? 0)
 }
 
+// Whoever still hammers a button when the game ends doesn't mean the button that just appeared.
+$('panel').addEventListener('click', event => { if (performance.now() - shownAt < 600) event.stopPropagation() }, true)
 $('back').addEventListener('click', leave)
 $('leave').addEventListener('click', leave)
 $('mute').addEventListener('click', toggleMute)
@@ -391,7 +438,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) { rest(); audio?.suspend() } else if (audio) wakeAudio()
 })
 addEventListener('resize', layout)
-addEventListener('pointerdown', wakeAudio)
+addEventListener('pointerup', wakeAudio)
 
 // ---- Every frame ----
 

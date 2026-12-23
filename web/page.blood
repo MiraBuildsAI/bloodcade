@@ -23,6 +23,7 @@ pub struct Page {
     priv screen: kit.Screen
     priv buttons: kit.Buttons
     priv swipe: kit.Swipe
+    priv drag: kit.Drag
     priv clock: kit.Clock
     priv gamepad: u8
     /// The buttons that were down in the last step.
@@ -34,6 +35,8 @@ pub struct Page {
     /// Whether the screen has to be drawn again although no step was taken.
     priv is_stale: bool
     priv game: u32
+    /// What there is to know about the game being played.
+    priv playing: kit.About
     /// The round being played, or 0. Its type depends on the game, so it lives behind a handle.
     priv round: u64
     priv replay: Option<kit.Replay>
@@ -52,6 +55,8 @@ pub struct Page {
     priv tune_player: kit.TunePlayer
     priv hash: u64
 }
+
+priv const NO_GAME: kit.About = kit.About { id: "", title: "", summary: "", help: "", version: 0, buttons: 0 }
 
 /// One thing the page can want from a game.
 @derive(Copy)
@@ -86,6 +91,7 @@ pub fn new_page(is_calm: bool) -> Page {
         screen: kit.Screen.new()
         buttons: kit.Buttons.new()
         swipe: kit.Swipe.new()
+        drag: kit.Drag.new()
         clock: kit.Clock.new()
         gamepad: 0
         held: 0
@@ -93,6 +99,7 @@ pub fn new_page(is_calm: bool) -> Page {
         sounds: 0
         is_stale: false
         game: 0
+        playing: NO_GAME.clone()
         round: 0
         replay: .None
         reader: kit.ReplayReader.new()
@@ -102,7 +109,7 @@ pub fn new_page(is_calm: bool) -> Page {
         place: .None
         has_won: false
         error: .None
-        about: kit.About { id: "", title: "", summary: "", help: "", version: 0, buttons: 0 }
+        about: NO_GAME.clone()
         tune: .None
         tune_player: kit.TunePlayer.new()
         hash: 0
@@ -181,7 +188,8 @@ priv fn play_step<G: kit.Game>(mut page: Page, mut round: kit.Round<G>) {
     }
     let is_fast = page.is_watching && page.held & kit.GAME_BUTTONS != 0
     for _ in 0..if is_fast { FAST_REPLAY } else { 1 } {
-        round.step(page.next_buttons())
+        let (held, drag) = page.next_input()
+        round.step(held, drag)
         page.sounds |= round.stage().sounds()
         if round.stage().is_over() {
             finish_round(mut page, round)
@@ -213,10 +221,13 @@ priv fn Page.take_pressed(mut page: Page) -> u8 {
     pressed
 }
 
-/// What the game gets to see as buttons: the player's, or the replay's.
-priv fn Page.next_buttons(mut page: Page) -> u8 {
-    if page.is_watching && page.replay is .Some(replay) { return page.reader.take_step(replay) }
-    page.held
+/// What the game gets to see, buttons and how far a finger drags: the player's, or the replay's.
+priv fn Page.next_input(mut page: Page) -> (u8, i8) {
+    if page.is_watching && page.replay is .Some(replay) {
+        let held = page.reader.take_step(replay)
+        return (held, page.reader.drag())
+    }
+    (page.held, if page.playing.has_drag { page.drag.take_step() } else { 0 })
 }
 
 /// Whether there is a game with this number. If so, `about_text` tells what it is.
@@ -267,6 +278,8 @@ priv fn Page.begin(mut page: Page, game: u32, seed: u32, scores: [u8]) -> bool {
     if page.round != 0 && page.game != game { page.close() }
     if !ask_game(game, mut page, .Start { seed }) { return false }
     page.game = game
+    let _ = page.find_game(game)
+    page.playing = page.about.clone()
     page.scores = kit.Scores.from_bytes(scores)
     page.mode = .Running
     page.forget_buttons()
@@ -296,6 +309,7 @@ pub fn Page.pause(mut page: Page, is_paused: bool) {
 
 priv fn Page.forget_buttons(mut page: Page) {
     page.buttons.release_all()
+    page.drag = kit.Drag.new()
     page.held = 0
     page.pressed = 0
     page.sounds = 0
@@ -307,10 +321,39 @@ pub fn Page.read_gamepad(mut page: Page, pressed: u32, x: f32, y: f32) {
     let now = kit.read_gamepad(pressed, x, y, page.gamepad)
     let changed = now ^ page.gamepad
     page.gamepad = now
-    for i in 0u32..7 {
+    for i in 0u32..8 {
         let button = (1u32 << i).to_u8()
-        if changed & button != 0 { page.buttons.press(.Gamepad, button, now & button != 0) }
+        if changed & button == 0 { continue }
+        if button != kit.LOWEST { page.buttons.press(.Gamepad, button, now & button != 0) }
+        else if now & button != 0 { page.buttons.press(.Gamepad, page.main_button(), true) }
+        // It may have meant something else when it went down.
+        else { page.buttons.press(.Gamepad, page.playing.main | kit.FIRE, false) }
     }
+}
+
+/// A thumb on one of the big buttons. They are only for the game, so a late press after its end
+/// doesn't start the next one.
+pub fn Page.press_action(mut page: Page, button: u8, is_down: bool) {
+    if page.mode is .Running || !is_down { page.buttons.press(.Action, button, is_down) }
+}
+
+/// What the lowest button of a gamepad means, and a tap on the picture.
+priv fn Page.main_button(page: Page) -> u8 { if page.mode is .Running { page.playing.main } else { kit.FIRE } }
+
+/// A finger on the picture, at a place on the page. It drags in a game that wants that, and swipes
+/// in the others. `phase` is 0 when it lands, 1 when it moves and 2 when it lifts. One pixel of the
+/// game is `size` wide on the page.
+pub fn Page.move_finger(mut page: Page, phase: u32, x: f32, y: f32, size: f32) {
+    if phase == 0 {
+        page.swipe.start(x, y)
+        page.drag.start(x / size)
+    }
+    let direction = page.swipe.move_to(x, y)
+    if page.playing.has_drag { page.drag.move_to(x / size) }
+    else if direction != 0 { page.buttons.tap(.Finger, direction) }
+    if phase != 2 { return }
+    page.drag.finish()
+    if page.swipe.finish() { page.buttons.tap(.Finger, page.main_button()) }
 }
 
 /// Moves on to the time of this frame, in milliseconds. True when the screen changed.
@@ -402,8 +445,9 @@ priv const TEXT_SCORES: u32 = 5
 priv const TEXT_RESULT_TITLE: u32 = 6
 priv const TEXT_RESULT: u32 = 7
 priv const TEXT_ERROR: u32 = 8
+priv const TEXT_KEYS: u32 = 9
 
-/// One of the texts above. The first four are about the game that was found last.
+/// One of the texts above. The first four and the last one are about the game that was found last.
 pub fn Page.text(page: Page, which: u32) -> str {
     match which {
         TEXT_ID => page.about.id.clone()
@@ -415,6 +459,7 @@ pub fn Page.text(page: Page, which: u32) -> str {
         TEXT_RESULT_TITLE => page.result_title()
         TEXT_RESULT => page.result_text()
         TEXT_ERROR => page.error_text()
+        TEXT_KEYS => page.about.keys.clone()
         _ => ""
     }
 }

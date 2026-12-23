@@ -1,7 +1,7 @@
 /// The pictures on the page around the game, in the order JavaScript asks for them.
 namespace web
 
-priv const ICONS: [kit.Picture; 7] = [
+priv const ICONS: [kit.Picture; 6] = [
     // 0: the hero.
     kit.picture("""
         .....r......
@@ -68,32 +68,40 @@ priv const ICONS: [kit.Picture; 7] = [
         ..ww.r.r.
         ...w.....
         """)
-    // 6: the round pad.
-    kit.picture("""
-        ........ddddddddd........
-        .....ddddddddddddddd.....
-        ....ddddddddwdddddddd....
-        ...ddddddddwwwdddddddd...
-        ..ddddddddwwwwwdddddddd..
-        .ddddddddwwwwwwwdddddddd.
-        .ddddddddddddddddddddddd.
-        .ddddddddddddddddddddddd.
-        ddddddddddddddddddddddddd
-        dddddwdddddddddddddwddddd
-        ddddwwdddddddddddddwwdddd
-        dddwwwdddddmmmdddddwwwddd
-        ddwwwwddddmmmmmddddwwwwdd
-        dddwwwdddddmmmdddddwwwddd
-        ddddwwdddddddddddddwwdddd
-        dddddwdddddddddddddwddddd
-        ddddddddddddddddddddddddd
-        .ddddddddddddddddddddddd.
-        .ddddddddddddddddddddddd.
-        .ddddddddwwwwwwwdddddddd.
-        ..ddddddddwwwwwdddddddd..
-        ...ddddddddwwwdddddddd...
-        ....ddddddddwdddddddd....
-        .....ddddddddddddddd.....
-        ........ddddddddd........
-        """)
 ]
+
+/// How wide and high the controls for a thumb are, in pixels.
+priv const BUTTON_SIZE: i32 = 29
+priv const BUTTON_MIDDLE: i32 = 14
+
+/// Draws one of the controls for a thumb in the corner of the screen: 0 is the round pad, with an
+/// arrow for each direction it has, and from 1 on the big buttons, of which the first is brighter.
+pub fn Page.draw_control(mut page: Page, control: u32) -> bool {
+    page.screen.clear(kit.INK)
+    draw_disc(14, kit.DUSK, mut page.screen)
+    if control == 0 {
+        let pad = page.about.pad()
+        draw_disc(2, kit.MAROON, mut page.screen)
+        for i in 0i32..5 {
+            let (near, far) = (BUTTON_MIDDLE - i, 3 + i)
+            let end = BUTTON_SIZE - 1 - far
+            if pad & kit.UP != 0 { page.screen.rect(kit.BONE, near, far, 2 * i + 1, 1) }
+            if pad & kit.DOWN != 0 { page.screen.rect(kit.BONE, near, end, 2 * i + 1, 1) }
+            if pad & kit.LEFT != 0 { page.screen.rect(kit.BONE, far, near, 1, 2 * i + 1) }
+            if pad & kit.RIGHT != 0 { page.screen.rect(kit.BONE, end, near, 1, 2 * i + 1) }
+        }
+        return pad != 0
+    }
+    let .Some(action) = page.about.actions.get_view((control - 1).to_u64()) else { return false }
+    draw_disc(13, if control == 1 { kit.RED } else { kit.MAROON }, mut page.screen)
+    page.screen.text(action.label, BUTTON_MIDDLE - kit.text_width(action.label) / 2, 11, kit.BONE)
+    true
+}
+
+priv fn draw_disc(radius: i32, color: u8, mut screen: kit.Screen) {
+    for y in 0 - radius..=radius {
+        let half: i32 = 0
+        while (half + 1) * (half + 1) + y * y <= radius * radius + radius { half += 1 }
+        screen.rect(color, BUTTON_MIDDLE - half, BUTTON_MIDDLE + y, 2 * half + 1, 1)
+    }
+}

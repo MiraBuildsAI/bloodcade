@@ -15,6 +15,10 @@ pub const EXTRA: u8 = 32
 /// Pauses. The page handles it, so a game never sees it.
 pub const PAUSE: u8 = 64
 
+/// The lowest button of a gamepad, until the page knows what it means: the running game's
+/// `About.main`, or `FIRE` in a menu.
+pub const LOWEST: u8 = 128
+
 /// The four directions.
 pub const DIRECTIONS: u8 = 15
 /// Every button a game can see.

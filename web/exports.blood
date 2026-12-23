@@ -95,6 +95,32 @@ pub fn c_cover(handle: u64, game: u32, tick: u32, mut pixels: [u32]) -> bool {
     is_there
 }
 
+/// The button that number `index` of the big buttons presses, or 0 when the game that was found last
+/// has no more of them.
+@export("bc_action_button")
+pub fn c_action_button(handle: u64, index: u32) -> u32 {
+    std.hot.with_box_mut<Page, u32>(handle) { mut page =>
+        if page.about.actions.get_view(index.to_u64()) is .Some(action) { action.button.to_u32() } else { 0 }
+    }
+}
+
+/// Draws a control for a thumb, `BUTTON_SIZE` wide and high in the corner of the screen: 0 is the
+/// round pad, and from 1 on the big buttons. False when the game that was found last has no such one.
+@export("bc_draw_control")
+pub fn c_draw_control(handle: u64, control: u32, mut pixels: [u32]) -> bool {
+    let page: Page = std.hot.box_take(handle)
+    let is_there = page.draw_control(control)
+    page.screen.to_canvas(mut pixels)
+    std.hot.box_put(handle, move page)
+    is_there
+}
+
+/// A thumb on one of the big buttons, see `Page.press_action`.
+@export("bc_action")
+pub fn c_action(handle: u64, button: u32, is_down: bool) {
+    std.hot.with_box_mut<Page, ()>(handle) { mut page => page.press_action((button & 63).to_u8(), is_down) }
+}
+
 /// A key that stands for one of the buttons.
 @export("bc_key")
 pub fn c_key(handle: u64, button: u32, is_down: bool) {
@@ -111,19 +137,14 @@ pub fn c_release_all(handle: u64) {
 @export("bc_pad")
 pub fn c_pad(handle: u64, x: f32, y: f32, is_down: bool) {
     std.hot.with_box_mut<Page, ()>(handle) { mut page =>
-        page.buttons.set(.Touch, if is_down { kit.main_direction(x, y, 0.2) } else { 0 })
+        page.buttons.set(.Touch, if is_down { kit.pad_direction(x, y, page.playing.pad()) } else { 0 })
     }
 }
 
-/// A finger on the picture. `phase` is 0 when it lands, 1 when it moves and 2 when it lifts.
+/// A finger on the picture, see `Page.move_finger`.
 @export("bc_finger")
-pub fn c_finger(handle: u64, phase: u32, x: f32, y: f32) {
-    std.hot.with_box_mut<Page, ()>(handle) { mut page =>
-        if phase == 0 { page.swipe.start(x, y) }
-        let direction = page.swipe.move_to(x, y)
-        if direction != 0 { page.buttons.tap(.Touch, direction) }
-        if phase == 2 && page.swipe.finish() { page.buttons.tap(.Touch, kit.FIRE) }
-    }
+pub fn c_finger(handle: u64, phase: u32, x: f32, y: f32, size: f32) {
+    std.hot.with_box_mut<Page, ()>(handle) { mut page => page.move_finger(phase, x, y, size) }
 }
 
 @export("bc_gamepad")

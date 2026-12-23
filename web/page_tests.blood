@@ -49,7 +49,7 @@ test "the page knows its games by number and by name" {
         ids.push(id)
         game += 1
     }
-    assert game >= 1
+    assert game == 3
     assert page.find_id("nothing").is_none()
     assert !page.start(game, 1, "")
     assert page.mode is .Idle
@@ -180,6 +180,221 @@ test "a gamepad button that is still held doesn't count again in the menu" {
     visit.page.read_gamepad(1, 0.0, 0.0)
     wait(mut visit, 1)
     assert visit.page.take_menu_buttons() == kit.FIRE
+}
+
+/// The number of the game with this name.
+priv fn number_of(id: str) -> u32 {
+    let page = new_page(false)
+    page.find_id(id) ?? 999
+}
+
+/// Whether the pressed buttons of the last steps reached the game, seen in its replay.
+priv fn played(mut visit: Visit) -> kit.Replay fails { kit.ReplayError } {
+    while !(visit.page.mode is .Over) { wait(mut visit, 1) }
+    kit.read_replay(visit.page.text(TEXT_REPLAY))?
+}
+
+/// The buttons that were down in each step, and how far a finger dragged in it.
+priv fn inputs(replay: kit.Replay) -> Vec<(u8, i8)> {
+    let reader = kit.ReplayReader.new()
+    let all: Vec<(u8, i8)> = []
+    for _ in 0..replay.steps {
+        let held = reader.take_step(replay)
+        all.push((held, reader.drag()))
+    }
+    all
+}
+
+test "a thumb on the pad and one on a big button count at the same time" {
+    let visit = visit()
+    assert visit.page.start(number_of("clot"), 5, "")
+    wait(mut visit, 3)
+    visit.page.buttons.set(.Touch, kit.pad_direction(-0.8, 0.1, visit.page.playing.pad()))
+    wait(mut visit, 5)
+    visit.page.press_action(kit.UP, true)
+    wait(mut visit, 5)
+    visit.page.press_action(kit.UP, false)
+    wait(mut visit, 5)
+    visit.page.buttons.set(.Touch, 0)
+    for _ in 0..60 {
+        visit.page.press_action(kit.FIRE, true)
+        wait(mut visit, 2)
+        visit.page.press_action(kit.FIRE, false)
+        wait(mut visit, 2)
+    }
+    let both: u32 = 0
+    let left: u32 = 0
+    for (held, drag) in inputs(played(mut visit)?) {
+        assert drag == 0
+        if held & kit.LEFT != 0 { left += 1 }
+        if held == kit.LEFT | kit.UP { both += 1 }
+    }
+    assert left == 15 && both == 5
+}
+
+test "a big button does nothing once the game is over" {
+    let visit = visit()
+    assert visit.page.start(number_of("clot"), 5, "")
+    for i in 0..400 { if visit.page.mode is .Running { tap(mut visit, kit.FIRE) } }
+    assert visit.page.mode is .Over
+    let _ = visit.page.take_menu_buttons()
+    visit.page.press_action(kit.FIRE, true)
+    wait(mut visit, 3)
+    visit.page.press_action(kit.FIRE, false)
+    wait(mut visit, 3)
+    assert visit.page.take_menu_buttons() == 0
+}
+
+test "a finger drags in a game that wants it, and swipes in the others" {
+    let visit = visit()
+    assert visit.page.start(number_of("platelet"), 5, "")
+    wait(mut visit, 2)
+    // One pixel of the game is two wide on the page. The finger goes 40 of the game's to the left.
+    visit.page.move_finger(0, 300.0, 500.0, 2.0)
+    for i in 1u32..=10 {
+        visit.page.move_finger(1, 300.0 - i.to_f32() * 8.0, 500.0, 2.0)
+        wait(mut visit, 1)
+    }
+    visit.page.move_finger(2, 220.0, 500.0, 2.0)
+    wait(mut visit, 3)
+    // Then a tap lets the drop go.
+    visit.page.move_finger(0, 100.0, 100.0, 2.0)
+    visit.page.move_finger(2, 101.0, 100.0, 2.0)
+    wait(mut visit, 3)
+    let total: i32 = 0
+    let buttons: u8 = 0
+    for (held, drag) in inputs(played(mut visit)?) {
+        total += drag.to_i32()
+        buttons |= held
+    }
+    // It moves 1.3 times as far as the finger, and the last part of a pixel stays behind.
+    assert (total + 52).abs() <= 1 && buttons == kit.FIRE
+
+    // The same finger in a game without dragging is a swipe.
+    assert visit.page.start(number_of("clot"), 5, "")
+    visit.page.move_finger(0, 300.0, 500.0, 2.0)
+    for i in 1u32..=10 { visit.page.move_finger(1, 300.0 - i.to_f32() * 8.0, 500.0, 2.0) }
+    visit.page.move_finger(2, 220.0, 500.0, 2.0)
+    wait(mut visit, 10)
+    for i in 0..60 { tap(mut visit, kit.FIRE) }
+    let swiped = false
+    for (held, drag) in inputs(played(mut visit)?) {
+        assert drag == 0
+        if held == kit.LEFT { swiped = true }
+    }
+    assert swiped
+}
+
+test "a finger with broken numbers does no harm" {
+    let visit = visit()
+    assert visit.page.start(number_of("platelet"), 5, "")
+    let zero: f32 = 0.0
+    let numbers: [f32; 7] = [zero / zero, 1.0 / zero, -1.0 / zero, 3.0e38, -3.0e38, zero, 100.0]
+    for x in numbers {
+        for size in numbers {
+            visit.page.move_finger(0, x, size, size)
+            wait(mut visit, 1)
+            for to in numbers {
+                visit.page.move_finger(1, to, x, size)
+                wait(mut visit, 1)
+            }
+            visit.page.move_finger(2, size, x, size)
+            wait(mut visit, 1)
+        }
+    }
+    // Afterwards everything works as before.
+    visit.page.pause(true)
+    visit.page.pause(false)
+    for _ in 0..10_000 { if visit.page.mode is .Running { wait(mut visit, 1) } }
+    let replay = visit.page.text(TEXT_REPLAY)
+    assert visit.page.watch(replay, "")
+}
+
+test "nothing a finger did before the start or in a pause moves anything later" {
+    let visit = visit()
+    assert visit.page.start(number_of("platelet"), 5, "")
+    wait(mut visit, 5)
+    visit.page.move_finger(0, 0.0, 0.0, 1.0)
+    visit.page.move_finger(1, 200.0, 0.0, 1.0)
+    visit.page.pause(true)
+    visit.page.move_finger(1, 100.0, 0.0, 1.0)
+    wait(mut visit, 5)
+    visit.page.pause(false)
+    visit.page.move_finger(1, 300.0, 0.0, 1.0)
+    wait(mut visit, 5)
+    for (_, drag) in inputs(played(mut visit)?) { assert drag == 0 }
+}
+
+test "the lowest button of a gamepad means the game's main button, and choosing in a menu" {
+    let visit = visit()
+    for (id, main) in [("vein", kit.FIRE), ("clot", kit.UP), ("platelet", kit.FIRE)] {
+        assert visit.page.start(number_of(id), 5, "")
+        visit.page.read_gamepad(1, 0.0, 0.0)
+        wait(mut visit, 2)
+        assert visit.page.held == main
+        // Paused while it is down: it is let go, and pressing it again means choosing.
+        visit.page.pause(true)
+        visit.page.read_gamepad(0, 0.0, 0.0)
+        wait(mut visit, 1)
+        assert visit.page.take_menu_buttons() == 0
+        visit.page.read_gamepad(1, 0.0, 0.0)
+        wait(mut visit, 1)
+        assert visit.page.take_menu_buttons() == kit.FIRE
+        visit.page.pause(false)
+        visit.page.read_gamepad(0, 0.0, 0.0)
+        wait(mut visit, 2)
+        assert visit.page.held == 0
+        visit.page.close()
+    }
+}
+
+test "each game shows only the controls it uses" {
+    let page = new_page(false)
+    for (id, pad, actions) in [
+        ("vein", kit.DIRECTIONS, 0u64)
+        ("clot", kit.LEFT | kit.RIGHT | kit.DOWN, 3)
+        ("platelet", 0, 1)
+    ] {
+        assert page.find_game(number_of(id))
+        assert page.about.pad() == pad && page.about.actions.len() == actions
+        assert page.draw_control(0) == (pad != 0)
+        let seen: u8 = page.about.pad()
+        for i in 0..actions {
+            let action: view kit.Action = page.about.actions[i]
+            // Every button has a word that fits, and none is there twice.
+            assert kit.text_width(action.label) > 0 && kit.text_width(action.label) <= BUTTON_SIZE - 4
+            assert page.about.buttons & action.button != 0 && seen & action.button == 0
+            seen |= action.button
+            assert page.draw_control(i.to_u32() + 1)
+        }
+        assert !page.draw_control(actions.to_u32() + 1)
+        // With the finger that drags, everything the game uses can be done by touch.
+        assert seen == page.about.buttons || page.about.has_drag
+    }
+}
+
+test "playing asks for no memory" {
+    for game in 0u32..3 {
+        let visit = visit()
+        assert visit.page.start(game, 11, "")
+        visit.page.play_robot(2000)
+        let pixels: Vec<u32> = Vec.filled(kit.PIXEL_COUNT, 0)
+        let before = std.perf.heap_allocs()
+        let after = before
+        let frames: u32 = 0
+        for step in 0..600 {
+            visit.page.buttons.set(.Keyboard, if step % 20 < 5 { kit.LEFT } else { 0 })
+            wait(mut visit, 1)
+            visit.page.write_pixels(mut pixels)
+            let _ = visit.page.take_sounds()
+            // The end of a game writes its replay, and that may ask for some.
+            if visit.page.mode is .Over { break }
+            after = std.perf.heap_allocs()
+            frames += 1
+        }
+        // The record of the pressed buttons grows now and then.
+        assert frames > 60 && after - before <= 1
+    }
 }
 
 test "a game that ends makes its sound once" {

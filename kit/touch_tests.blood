@@ -77,7 +77,8 @@ test "the round pad gives only the directions it has" {
 }
 
 test "gamepad buttons and stick become the same buttons" {
-    assert read_gamepad(1, 0.0, 0.0, 0) == FIRE
+    assert read_gamepad(1, 0.0, 0.0, 0) == LOWEST
+    assert read_gamepad(1 << 3, 0.0, 0.0, 0) == FIRE
     assert read_gamepad(1 << 9 | 1 << 12, 0.0, 0.0, 0) == PAUSE | UP
     assert read_gamepad(0, 0.9, 0.2, 0) == RIGHT
     assert read_gamepad(0, -0.1, -0.7, 0) == UP
@@ -86,5 +87,5 @@ test "gamepad buttons and stick become the same buttons" {
     // It takes more to start than to keep going.
     assert read_gamepad(0, 0.4, 0.0, 0) == 0
     assert read_gamepad(0, 0.4, 0.0, RIGHT) == RIGHT
-    assert read_gamepad(std.u32.MAX, 0.0 / 0.0, 9.0, 0) == GAME_BUTTONS | PAUSE
+    assert read_gamepad(std.u32.MAX, 0.0 / 0.0, 9.0, 0) == GAME_BUTTONS | PAUSE | LOWEST
 }

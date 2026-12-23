@@ -105,7 +105,7 @@ pub fn pad_direction(x: f32, y: f32, pad: u8) -> u8 {
 
 /// The buttons down on a gamepad, from the browser's standard layout: `pressed` has one bit per
 /// button, and `x`, `y` is the left stick. `before` is the last answer. A stick has to go further to
-/// start a direction than to keep it, so it doesn't flicker.
+/// start a direction than to keep it, so it doesn't flicker. The lowest button comes as `LOWEST`.
 pub fn read_gamepad(pressed: u32, x: f32, y: f32, before: u8) -> u8 {
     let down: u8 = 0
     for i in 0..GAMEPAD.len() {
@@ -122,7 +122,7 @@ pub fn read_gamepad(pressed: u32, x: f32, y: f32, before: u8) -> u8 {
 priv struct GamepadButton { number: u32, button: u8 }
 
 priv const GAMEPAD: [GamepadButton; 9] = [
-    GamepadButton { number: 0, button: FIRE }
+    GamepadButton { number: 0, button: LOWEST }
     GamepadButton { number: 1, button: EXTRA }
     GamepadButton { number: 2, button: EXTRA }
     GamepadButton { number: 3, button: FIRE }
