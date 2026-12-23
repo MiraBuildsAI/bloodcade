@@ -36,7 +36,7 @@ const image = height => new ImageData(new Uint8ClampedArray(blood.memory.buffer,
 
 const calm = matchMedia('(prefers-reduced-motion: reduce)')
 const page = blood.bc_open(calm.matches)
-calm.addEventListener('change', () => { blood.bc_set_calm(page, calm.matches); drawCovers(0, true) })
+calm.addEventListener('change', () => blood.bc_set_calm(page, calm.matches))
 
 // ---- Saved text ----
 
@@ -106,6 +106,7 @@ while (blood.bc_find_game(page, games.length)) {
   cover.width = WIDTH
   cover.height = COVER_HEIGHT
   cover.setAttribute('aria-hidden', 'true')
+  cover.dataset.game = game.number
   const title = document.createElement('span')
   title.className = 'name'
   setLabel(title, game.title, 3)
@@ -118,7 +119,7 @@ while (blood.bc_find_game(page, games.length)) {
   const item = document.createElement('li')
   item.append(card)
   $('games').append(item)
-  games.push(Object.assign(game, { card, cover: cover.getContext('2d'), best }))
+  games.push(Object.assign(game, { card, cover, best }))
 }
 
 const showBest = () => {
@@ -127,14 +128,33 @@ const showBest = () => {
     game.best.textContent = best ? 'Best: ' + best : ''
   }
 }
-let coverTick = -1
-const drawCovers = (tick, isForced) => {
-  if (calm.matches) tick = 0
-  if (tick === coverTick && !isForced) return
-  coverTick = tick
-  for (const game of games) {
-    blood.bc_cover(page, game.number, tick, pixelsAt, PIXEL_BYTES / 4)
-    game.cover.putImageData(image(COVER_HEIGHT), 0, 0)
+
+/// The games whose pictures are on the screen, or nearly. Only those move. Until the browser has looked,
+/// these are the first ones.
+const shown = new Set(games.slice(0, 8))
+const lookout = new IntersectionObserver(entries => {
+  for (const { target, isIntersecting } of entries) {
+    const game = games[target.dataset.game]
+    if (isIntersecting) shown.add(game); else shown.delete(game)
+  }
+}, { rootMargin: '60px' })
+for (const game of games) lookout.observe(game.cover)
+
+/// After this long without a touch or a key, the pictures rest, so a forgotten phone stays cool.
+const REST_AFTER = 60000
+let touchedAt = 0, coverTime = 0, lastTime = 0
+for (const name of ['pointermove', 'pointerdown', 'keydown', 'wheel', 'scroll']) addEventListener(name, () => { touchedAt = performance.now() }, { passive: true, capture: true })
+const drawCovers = time => {
+  if (time - touchedAt < REST_AFTER) coverTime += Math.min(time - lastTime, 100)
+  lastTime = time
+  const tick = calm.matches ? 0 : Math.floor(coverTime * 0.06)
+  for (const game of shown) {
+    // Each moves 30 times a second, half of them in one frame and the others in the next.
+    const wanted = calm.matches ? 0 : tick + (tick + game.number) % 2
+    if (game.tick === wanted) continue
+    game.tick = wanted
+    blood.bc_cover(page, game.number, wanted, pixelsAt, PIXEL_BYTES / 4)
+    game.cover.getContext('2d').putImageData(image(COVER_HEIGHT), 0, 0)
   }
 }
 
@@ -484,7 +504,7 @@ const showFrame = time => {
   frame = blood.bc_frame(page, time, pixelsAt, PIXEL_BYTES / 4)
   const mode = frame & 3
   if (frame & CHANGED) screen.putImageData(image(HEIGHT), 0, 0)
-  if (!current) drawCovers(Math.floor(time * 0.06))
+  if (!current) drawCovers(time)
   if (frame & LONG_PRESS) navigator.vibrate?.(15)
   playSounds(blood.bc_sounds(page) >>> 0)
   setMusic(mode === RUNNING)
@@ -493,6 +513,7 @@ const showFrame = time => {
   else if (mode === OVER) showOver(!!(frame & WATCHING))
   else if (shownPanel) hidePanel()
   const pressed = blood.bc_menu_buttons(page)
+  if (pressed) touchedAt = time
   if (pressed & (UP | LEFT)) moveFocus(-1)
   if (pressed & (DOWN | RIGHT)) moveFocus(1)
   if (pressed & FIRE) document.activeElement?.click()
