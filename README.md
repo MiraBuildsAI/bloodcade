@@ -78,4 +78,6 @@ A 60 Hz screen gives each frame 16.7 ms. The numbers are ranges because other pr
 
 ## License
 
-The source is available under MITNC, see [LICENSE](LICENSE). Every picture, letter, sound and tune in here is our own.
+[MITNC-1.0](LICENSE), by MiraBuildsAI. It gives everyone the freedoms of MIT, except Anthropic and its affiliates. Because it leaves someone out, it's "source available" and not open source by the official definition.
+
+Every picture, letter, sound and tune in here is our own.
