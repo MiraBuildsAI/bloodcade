@@ -93,11 +93,7 @@ document.querySelector('h1').append(icon(0, 4), label('bloodcade', innerWidth < 
 
 const games = []
 while (blood.bc_find_game(page, games.length)) {
-  const game = { number: games.length, id: readText(TEXT.id), title: readText(TEXT.title), help: readText(TEXT.help), keys: readText(TEXT.keys), hasTaps: blood.bc_has_taps(page), pad: control(0, 4.5), actions: [] }
-  for (let button; (button = blood.bc_action_button(page, game.actions.length)); ) {
-    const canvas = control(game.actions.length + 1, 2.5)
-    game.actions.push({ button, canvas })
-  }
+  const game = { number: games.length, id: readText(TEXT.id), title: readText(TEXT.title), help: readText(TEXT.help), keys: readText(TEXT.keys), hasTaps: blood.bc_has_taps(page) }
   const card = document.createElement('button')
   card.type = 'button'
   card.className = 'card'
@@ -224,8 +220,19 @@ const screen = $('screen').getContext('2d', { alpha: false })
 let current, frame = IDLE, shownMode = IDLE, shownPanel = '', shownAt = 0, lastReplay = ''
 const seed = () => crypto.getRandomValues(new Uint32Array(1))[0]
 
+/// Draws the round pad and the big buttons of a game, the first time it is played.
+const addControls = game => {
+  blood.bc_find_game(page, game.number)
+  game.pad = control(0, 4.5)
+  game.actions = []
+  for (let button; (button = blood.bc_action_button(page, game.actions.length)); ) {
+    const canvas = control(game.actions.length + 1, 2.5)
+    game.actions.push({ button, canvas })
+  }
+}
 const enter = (game, isReplay) => {
   current = game
+  if (!game.actions) addControls(game)
   wakeAudio()
   makeTunes(game).catch(() => {})
   setLabel($('title'), isReplay ? 'Replay' : game.title)
