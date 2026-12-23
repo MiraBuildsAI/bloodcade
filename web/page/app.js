@@ -8,7 +8,7 @@ const WIDTH = 144, HEIGHT = 192, COVER_HEIGHT = 96, SAMPLE_RATE = 24000
 const UP = 1, DOWN = 2, LEFT = 4, RIGHT = 8, FIRE = 16, EXTRA = 32, PAUSE = 64
 const KEYS = {
   ArrowUp: UP, KeyW: UP, ArrowDown: DOWN, KeyS: DOWN, ArrowLeft: LEFT, KeyA: LEFT, ArrowRight: RIGHT, KeyD: RIGHT,
-  Space: FIRE, Enter: FIRE, KeyX: FIRE, ShiftLeft: EXTRA, ShiftRight: EXTRA, KeyC: EXTRA, KeyP: PAUSE, Escape: PAUSE,
+  Space: FIRE, Enter: FIRE, NumpadEnter: FIRE, KeyX: FIRE, ShiftLeft: EXTRA, ShiftRight: EXTRA, KeyC: EXTRA, KeyP: PAUSE, Escape: PAUSE,
 }
 // The same numbers as in web/page.blood.
 const TEXT = { id: 0, title: 1, summary: 2, help: 3, replay: 4, scores: 5, resultTitle: 6, result: 7, error: 8 }
