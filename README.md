@@ -16,7 +16,7 @@ This is version one, with one game.
 
 ## Build and play
 
-You need Blood 0.0.19. Then:
+You need Blood 0.0.19, and Clang and LLD 19 or newer. Then:
 
     tools/build.sh
 

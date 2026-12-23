@@ -17,8 +17,12 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - name: Install Clang, which Blood compiles through
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld
+      # The oldest Clang that can build the page. Clang 18 fails on `getelementptr nuw`.
+      - name: Install Clang 19, which Blood compiles through
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-19 lld-19
+          echo "/usr/lib/llvm-19/bin" >> "$GITHUB_PATH"
       - name: Install Blood
         run: |
           curl -fsSLo "$RUNNER_TEMP/install.sh" "https://raw.githubusercontent.com/anomalyco/blood/v${BLOOD_VERSION}/tools/install/install.sh"
