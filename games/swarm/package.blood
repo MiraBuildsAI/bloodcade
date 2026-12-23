@@ -1,0 +1,6 @@
+/// Swarm: germs in rows above, and a drop below that shoots them down. The page plays it.
+Package {
+    name: "swarm"
+    version: "0.1.1"
+    deps: [Dep { name: "kit", source: .Path { path: "../../kit" }, caps: [.Fs] }]
+}

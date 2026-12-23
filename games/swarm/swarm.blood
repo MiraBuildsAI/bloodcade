@@ -1,0 +1,29 @@
+/// Swarm: germs in rows that divide, and a drop that throws antibodies at them. This is the whole of it
+/// as the kit sees it; the rules are in `rules.blood`.
+namespace swarm
+
+impl kit.Game for Game {
+    fn about() -> kit.About {
+        kit.About {
+            id: "swarm"
+            title: "Swarm"
+            summary: "Shoot the germs before they divide, and dodge what comes down."
+            help: "The drop throws antibodies by itself, so you only move it. One that hits brings the next one sooner. A germ that swells is about to divide, and is worth three times as much. Hide below the red cells, but they wear away."
+            version: 1
+            buttons: kit.LEFT | kit.RIGHT
+            has_drag: true
+            keys: "Left and right move, and it shoots by itself"
+        }
+    }
+    fn sounds() -> Vec<kit.Tune> { game_sounds() }
+    fn music() -> kit.Tune { MUSIC.clone() }
+    fn start(seed: u32) -> Game { new_game(seed) }
+    fn step(mut game: Game, input: kit.Input, mut stage: kit.Stage) { game.advance(input, mut stage) }
+    fn draw(game: Game, stage: kit.Stage, view: kit.View, mut screen: kit.Screen) {
+        draw_game(game, stage, view, mut screen)
+    }
+    fn draw_cover(tick: u32, mut screen: kit.Screen) { draw_cover(tick, mut screen) }
+    fn add_to_hash(game: Game, mut hash: kit.Hash) { add_state(game, mut hash) }
+    fn robot(game: Game, mut random: std.rand.Rng) -> u8 { robot_buttons(game) }
+    fn robot_drag(game: Game) -> i8 { robot_drag(game) }
+}

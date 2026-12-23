@@ -1,0 +1,169 @@
+/// The waves of Swarm, as text, and how they get harder. Each letter is one place in the swarm:
+///
+/// - `o` is a round germ,
+/// - `l` is a rod,
+/// - `s` is a spiral.
+///
+/// A row is 8 places wide, and a wave has 6 rows. The free places matter: that's where germs divide into.
+/// A wrong letter or an uneven row stops the build.
+namespace swarm
+
+pub const COLUMNS: u64 = 8
+pub const ROWS: u64 = 6
+priv const PLACE_COUNT: u64 = 48
+pub const WAVE_COUNT: u64 = 10
+
+// What a place can hold.
+priv const FREE: u8 = 0
+priv const ROUND: u8 = 1
+priv const ROD: u8 = 2
+priv const SPIRAL: u8 = 3
+
+priv struct Wave { name: str, rows: str }
+
+/// The waves are named after where such germs come from. After the last one they start over, harder.
+priv const WAVE_TEXTS: [Wave; 10] = [
+    Wave { name: "DOOR HANDLE", rows: """
+        ........
+        ..oooo..
+        .oooooo.
+        ..oooo..
+        ........
+        ........
+        """ }
+    Wave { name: "WET SPONGE", rows: """
+        ........
+        .oooooo.
+        oo.oo.oo
+        .oooooo.
+        ..o..o..
+        ........
+        """ }
+    Wave { name: "OLD MILK", rows: """
+        ........
+        .llllll.
+        oooooooo
+        .oo..oo.
+        ..o..o..
+        ........
+        """ }
+    Wave { name: "SCHOOL BUS", rows: """
+        ........
+        l.l..l.l
+        .llllll.
+        oooooooo
+        oo.oo.oo
+        ........
+        """ }
+    Wave { name: "WARM SUSHI", rows: """
+        ..ssss..
+        .l.ll.l.
+        .oooooo.
+        oooooooo
+        .o....o.
+        ........
+        """ }
+    Wave { name: "GYM SHOES", rows: """
+        ss....ss
+        .ssssss.
+        ..llll..
+        .oooooo.
+        oo....oo
+        ........
+        """ }
+    Wave { name: "SANDBOX", rows: """
+        s.s.s.s.
+        .l.l.l.l
+        l.l.l.l.
+        .o.o.o.o
+        o.o.o.o.
+        ........
+        """ }
+    Wave { name: "RUSTY NAIL", rows: """
+        ...ss...
+        ..ssss..
+        ..llll..
+        .llllll.
+        ..oooo..
+        ...oo...
+        """ }
+    Wave { name: "POCKET MONEY", rows: """
+        .ss..ss.
+        ssssssss
+        .ll..ll.
+        ..llll..
+        .oooooo.
+        o.o..o.o
+        """ }
+    Wave { name: "OLD FRIDGE", rows: """
+        ssssssss
+        s.ssss.s
+        llllllll
+        l.llll.l
+        oooooooo
+        .oo..oo.
+        """ }
+]
+
+/// The waves ready to play, place by place.
+priv const WAVES: [[u8; 48]; 10] = read_waves()
+
+priv fn read_waves() -> [[u8; 48]; 10] {
+    let waves: [[u8; 48]; 10] = [[FREE; 48]; 10]
+    for wave in 0..WAVE_COUNT {
+        let row: u64 = 0
+        for line in WAVE_TEXTS[wave].rows.lines() {
+            let places = line.trim()
+            waves_are_readable(row < ROWS && places.len() == COLUMNS)
+            for column in 0..COLUMNS {
+                waves[wave][row * COLUMNS + column] = match places.byte(column) {
+                    'o' => ROUND
+                    'l' => ROD
+                    's' => SPIRAL
+                    mark => {
+                        waves_are_readable(mark == '.')
+                        FREE
+                    }
+                }
+            }
+            row += 1
+        }
+        waves_are_readable(row == ROWS)
+    }
+    waves
+}
+
+priv fn waves_are_readable(ok: bool) requires ok {}
+
+/// How hard a wave is. It counts waves from 0, and stops getting harder after the 16th.
+@derive(Copy)
+priv struct Hardness {
+    /// How far the swarm moves sideways in a step, in 256ths of a pixel, and how much further for each
+    /// germ that is gone.
+    speed: i32
+    rush: i32
+    /// How many pixels it comes down at each wall.
+    descent: i32
+    /// How many shots of germs can be in the air, and the fewest steps between two of them.
+    most_shots: u64
+    shot_wait: u32
+    /// How much faster shots fall than in the first wave, in 32nds.
+    shot_speed: i32
+    /// Steps between two germs that start to divide, and how many do so in the whole wave.
+    divide_wait: u32
+    divisions: u32
+}
+
+priv fn hardness(wave: u32) -> Hardness {
+    let step = std.num.min(wave, 15)
+    Hardness {
+        speed: 24 + step.to_i32() * 3
+        rush: 2 + step.to_i32() / 4
+        descent: 5 + std.num.min(step.to_i32() / 4, 3)
+        most_shots: std.num.min(1 + step / 2, 6).to_u64()
+        shot_wait: 100 - step * 5
+        shot_speed: 32 + step.to_i32() * 2
+        divide_wait: 420 - step * 20
+        divisions: 3 + step
+    }
+}

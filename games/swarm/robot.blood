@@ -1,0 +1,94 @@
+/// A robot that dodges first and aims second. It plays for tests and measurements.
+///
+/// For some places it could go to, it works out whether a shot would hit it on the way or there. Of the
+/// safe ones it takes the one from where an antibody hits a germ soonest. It uses the keys in every
+/// other wave, and a finger in the ones between.
+namespace swarm
+
+/// How many places it looks at, and how far they are from one another.
+priv const PLACES_SEEN: i32 = 30
+priv const PLACE_STEP: i32 = 4
+/// How many steps it looks ahead.
+priv const FORESIGHT: i32 = 70
+
+/// The buttons to hold in the next step.
+priv fn robot_buttons(game: Game) -> u8 {
+    if uses_finger(game) { return 0 }
+    let way = robot_target(game) - game.wish
+    if way.abs() < 2 * PIXEL { 0 } else if way < 0 { kit.LEFT } else { kit.RIGHT }
+}
+
+/// How far to drag in the next step.
+priv fn robot_drag(game: Game) -> i8 {
+    if !uses_finger(game) { return 0 }
+    std.num.clamp((robot_target(game) - game.wish) / PIXEL, -12, 12).to_i8()
+}
+
+priv fn uses_finger(game: Game) -> bool { game.wave % 2 == 1 }
+
+/// Where a shot is when it's as low as the drop.
+@derive(Copy)
+priv struct Threat { step: i32, x: i32 }
+
+/// Where the drop should go.
+priv fn robot_target(game: Game) -> i32 {
+    let threats: Vec<Threat> = []
+    for shot in game.shots { if shot.kind != FREE { foresee(shot, hardness(game.wave).shot_speed, mut threats) } }
+    let best = game.drop
+    let least_harm: i32 = 1_000_000
+    for i in 0..PLACES_SEEN {
+        let place = (LEFT + DROP_MARGIN + 1 + i * PLACE_STEP) * PIXEL
+        let harm = danger(game.drop, place, threats) * 1000 + game.aim(place) + (place - game.drop).abs() / PIXEL / 4
+        if harm < least_harm {
+            best = place
+            least_harm = harm
+        }
+    }
+    best
+}
+
+/// Notes where a shot goes past the drop.
+priv fn foresee(first: Shot, speed: i32, mut threats: Vec<Threat>) {
+    let shot = first
+    for step in 1..=FORESIGHT {
+        for part in 0..PARTS { shot = fly_on(shot, part, speed) }
+        shot.age += 1
+        if shot.y > (DROP_TOP + DROP_HEIGHT) * PIXEL { return }
+        if shot.y + SHOT_HEIGHT * PIXEL > DROP_TOP * PIXEL { threats.push(Threat { step, x: shot.x }) }
+    }
+}
+
+/// How soon a shot hits a drop that goes from `from` to `place` and stays there: higher is sooner, and 0
+/// is never.
+priv fn danger(from: i32, place: i32, threats: Vec<Threat>) -> i32 {
+    let worst: i32 = 0
+    for threat in threats {
+        // The keys are slower at first, so it counts on half the speed.
+        let reach = threat.step * DROP_SPEED / 2
+        let drop = std.num.clamp(place, from - reach, from + reach)
+        // With a pixel to spare on each side.
+        let beside = (threat.x + SHOT_WIDTH * PIXEL / 2 - drop).abs()
+        if beside < (SHOT_WIDTH + DROP_WIDTH + 2) * PIXEL / 2 { worst = std.num.max(worst, FORESIGHT + 1 - threat.step) }
+    }
+    worst
+}
+
+/// How far an antibody from this place flies beside the nearest germ, in pixels. A swollen germ counts as
+/// nearer than it is, and so does a lower one.
+priv fn Game.aim(game: Game, place: i32) -> i32 {
+    let hard = hardness(game.wave)
+    let speed = hard.speed + (game.first_count - game.count) * hard.rush
+    let nearest: i32 = 200
+    for at in 0..PLACE_COUNT {
+        if game.germs[at] == FREE { continue }
+        let (x, y) = game.germ_corner(at)
+        // The swarm goes on while the antibody flies.
+        let steps = (DROP_TOP * PIXEL - y) / ANTIBODY_SPEED + (place - game.drop).abs() / (4 * PIXEL)
+        let ahead = if game.is_right { speed * steps } else { 0 - speed * steps }
+        let beside = (x + ahead + GERM_WIDTH * PIXEL / 2 - place).abs() / PIXEL
+        let is_swollen = if game.swelling is .Some(swelling) { swelling.place == at } else { false }
+        let far = beside * 2 + (if is_swollen { 0 } else { 14 }) + (DROP_TOP - y / PIXEL) / 6
+        nearest = std.num.min(nearest, far)
+    }
+    nearest
+}

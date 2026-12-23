@@ -1,0 +1,111 @@
+/// Swarm as the kit and the page use it: drawing, sounds and replays.
+namespace swarm
+
+priv const VIEW: kit.View = kit.View { best: 1234, is_calm: false }
+
+/// Lets the robot play for a while, then nobody, until the last drop is gone.
+priv fn play_robot(seed: u32, steps: u64) -> kit.Round<Game> {
+    let round: kit.Round<Game> = kit.start_round(seed)
+    let random = std.rand.seeded(0)
+    for _ in 0..steps { round.step_robot(mut random) }
+    for _ in 0..20_000 {
+        if round.stage().is_over() { break }
+        round.step(0)
+    }
+    assert round.stage().is_over()
+    round
+}
+
+test "the same seed and input give the same game, and other seeds another one" {
+    let first = play_robot(5, 5000)
+    let second = play_robot(5, 5000)
+    assert first.hash() == second.hash()
+    assert first.hash() != play_robot(6, 5000).hash()
+}
+
+test "drawing never changes the game, and draws the same each time" {
+    let round: kit.Round<Game> = kit.start_round(9)
+    let random = std.rand.seeded(0)
+    let screen = kit.Screen.new()
+    let other = kit.Screen.new()
+    other.clear(kit.GOLD)
+    for step in 0..20_000 {
+        if round.stage().is_over() { break }
+        if step < 4000 { round.step_robot(mut random) } else { round.step(0) }
+        if step % 5 != 0 { continue }
+        let before = round.hash()
+        round.draw(VIEW, mut screen)
+        assert round.hash() == before
+        round.draw(VIEW, mut other)
+        assert screen.hash() == other.hash()
+        round.draw(kit.View { best: 0, is_calm: true }, mut other)
+        assert round.hash() == before
+    }
+    assert round.stage().is_over() && round.game().wave() > 0
+}
+
+test "the replay of a game gives its score, with the keys and with a finger" {
+    for i in 0..10 {
+        let round = play_robot(i.to_u32(), 300 + i * 900)
+        let .Some(replay) = round.to_replay() else { fail NotFound {} }
+        // The robot uses a finger in the second wave.
+        assert round.game().wave() < 2 || has_drags(replay)
+        let text = replay.to_str()
+        assert kit.check_replay<Game>(kit.read_replay(text)?)? == round.stage().score
+        assert round.stage().score > 0
+    }
+}
+
+/// When this fails, old replays no longer work. If that is meant, raise `About.version` and put the
+/// new text and numbers here.
+test "a replay from the first version still gives the same game" {
+    let text = "bloodcade.swarm.1.00000067.11210.CKrfTyHyB7CTiFyBrDT7EjCrHTrIb7FbjGzBiDKyGarDzB6CSiFayFajDzBqCSqFqCDTS6ByDaqFa6DS6EaqEiCqCS6Ea6EarDzCaSjELyD6BrETaS-YG2dY2FF-HHuGWmEFuBOeImHYOIuGYOI-FImEV2DG2FYOI2FI-CVmEG2DV-CYOWmFF2EH-FHuDWuDF2FHeXuCHmFHmBXOXOXOXOX2FGeFOGmEYOIuEImDVuCG-EI2DYOIuEI2EIuDI2EImDYOIuEIuEIeYuCIuCFuCH2CW2CFmEHmDXOXOHuCHmEH6bSqX6BrFTrHb6EyBzCTiDiBaSiGayGa7CzBiDSjDzB7CzCqCSqFaiESjC7BzDT7EbzDqBDSayCrCLzEbzEb6C6BrHjBjBzC6BSqEaiESiDa6DaLTrCTjEbL7BT7BjCbzDb6ByBLT7DbrDSDqDiCSDjByCqBbL7DbiDSDSDqCrDbrDTrDbjD7DiHiB6CaqDa-yBH-HHuGXOHuGHmDHuBX2EG-CVuFGuFIuGXOV2DGuEVmDG2FIuCVuBWmEXOFmEHmFHuFHmCW-BYuCYOYOYOY2EF2EHmBYOGmDIuEI-FI2CVuBXmDG2EIuEI2DIOQmCY2DF2DH-FHuCH-CXOH-DHuEHeWWNeXuDG-CV-BGmDV-BGmDV-BG-DI2DI2BFuCH2DH-DH2CH2DH2DHuBYOYOWmEYOImBI-DIuDIuFIeYOYOI-HXOXOXOXOXOXOXOXONuFHuDHuDHmEYOG-BFjZTzXjCjETzGbiDyB7BTrCKDyB6CajGyCDSiFajCzBiCSqEayDaqESzBrBqDK7DzCaabTiDyBTSDqD7CbjDbzDTjDbrCbjDTjDjC7Bb7CjBiCKjDzCyBayCSjBrBiCiCiCayCaqCSjBrBqBK.Lr7f1Y"
+    let replay = kit.read_replay(text)?
+    let round: kit.Round<Game> = kit.start_round(replay.seed)
+    let reader = kit.ReplayReader.new()
+    for _ in 0..replay.steps {
+        let held = reader.take_step(replay)
+        round.step(held, reader.drag())
+    }
+    assert round.stage().is_over()
+    assert round.stage().score == 2450 && has_drags(replay)
+    assert round.hash() == 9_565_438_905_131_081_767
+}
+
+priv fn has_drags(replay: kit.Replay) -> bool {
+    let reader = kit.ReplayReader.new()
+    for _ in 0..replay.steps {
+        let _ = reader.take_step(replay)
+        if reader.drag() != 0 { return true }
+    }
+    false
+}
+
+test "the picture for the menu moves, and can be drawn at any time" {
+    let screen = kit.Screen.new()
+    draw_cover(0, mut screen)
+    let first = screen.hash()
+    draw_cover(20, mut screen)
+    assert screen.hash() != first
+    for i in 0..700 { draw_cover(i.to_u32() * 7, mut screen) }
+    draw_cover(std.u32.MAX, mut screen)
+    draw_cover(0, mut screen)
+    assert screen.hash() == first
+}
+
+test "every sound can be heard, is short, and never too loud" {
+    let sounds = game_sounds()
+    assert sounds.len() == (SOUND_END + 1).to_u64()
+    let music = kit.game_music<Game>()
+    sounds.push(music)
+    for i in 0..sounds.len() {
+        let tune: view kit.Tune = sounds[i]
+        let samples: Vec<f32> = Vec.filled(tune.sample_count(false), 0.0)
+        let player = kit.TunePlayer.new()
+        player.fill(tune, mut samples)
+        let loudest: f32 = 0.0
+        for sample in samples { loudest = std.num.max(loudest, sample.abs()) }
+        assert loudest > 0.02 && loudest <= 1.0
+        assert i + 1 == sounds.len() || samples.len() < (kit.SAMPLE_RATE * 2).to_u64()
+    }
+}

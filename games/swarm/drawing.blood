@@ -1,0 +1,198 @@
+/// How Swarm looks. Nothing here changes the game.
+namespace swarm
+
+/// The middle of the vessel.
+priv const MIDDLE: i32 = 72
+/// Where the stream that the drop swims on begins.
+priv const STREAM_TOP: i32 = 183
+
+priv fn draw_game(game: Game, stage: kit.Stage, view: kit.View, mut screen: kit.Screen) {
+    let age = if view.is_calm { 0 } else { game.age }
+    screen.flow(age, LEFT, kit.VESSEL_TOP, RIGHT - LEFT, kit.HEIGHT - kit.VESSEL_TOP)
+    draw_stream(age, mut screen)
+    for at in 0..RED_COUNT {
+        let (x, y) = red_corner(at)
+        draw_red_cell(game.red_cells[at], x / PIXEL, y / PIXEL, mut screen)
+    }
+    // A new swarm comes in from above.
+    let above: i32 = if game.phase is .Coming && game.time < 60 { (60 - game.time).to_i32() * 3 / 2 } else { 0 }
+    for place in 0..PLACE_COUNT {
+        if game.germs[place] == FREE { continue }
+        let (x, y) = game.germ_corner(place)
+        let swell = if game.swelling is .Some(swelling) && swelling.place == place { swelling.time } else { 0 }
+        draw_germ(game.germs[place], x / PIXEL, y / PIXEL - above, swell, wiggles(place, age), mut screen)
+    }
+    screen.vessel()
+    for antibody in game.antibodies {
+        if antibody.is_there { screen.picture(ANTIBODY, antibody.x / PIXEL - 1, antibody.y / PIXEL) }
+    }
+    for shot in game.shots {
+        if shot.kind == FREE { continue }
+        let flip = if shot.age / 8 % 2 == 0 { kit.Flip.None } else { kit.Flip.Sideways }
+        screen.picture_flipped(SHOTS[(shot.kind - 1).to_u64()], shot.x / PIXEL, shot.y / PIXEL, flip)
+    }
+    game.draw_hero(age, mut screen)
+    screen.rect(kit.INK, 0, 0, kit.WIDTH, kit.BAR_HEIGHT)
+    screen.score_line(kit.SPARE, stage.score, view.best)
+    screen.spares(game.spares)
+    game.draw_words(mut screen)
+}
+
+priv fn Game.draw_words(game: Game, mut screen: kit.Screen) {
+    if game.phase is .Cleared && game.time > 20 { screen.sign("WASHED OUT", MIDDLE, 92) }
+    if game.phase is .Ending && game.time > 30 { screen.sign("OVERRUN", MIDDLE, 104) }
+    if game.phase is .Coming {
+        let number = game.wave + 1
+        screen.sign("WAVE $number", MIDDLE, 100)
+        screen.text_centered(WAVE_TEXTS[game.wave.to_u64() % WAVE_COUNT].name, 124, kit.CORAL)
+        if game.wave == 0 { screen.text_centered("JUST MOVE, IT FIRES", 136, kit.PEACH) }
+    }
+}
+
+/// Every second germ leans the other way, and all of them change sides now and then.
+priv fn wiggles(place: u64, age: u32) -> bool { (age / 20 + (place + place / COLUMNS).to_u32()) % 2 == 1 }
+
+/// The stream at the bottom, with a crest that moves.
+priv fn draw_stream(age: u32, mut screen: kit.Screen) {
+    screen.rect(kit.MAROON, LEFT, STREAM_TOP + 2, RIGHT - LEFT, kit.HEIGHT - STREAM_TOP - 2)
+    for i in 0i32..22 {
+        let x = LEFT + i * 6
+        let is_high = (i + (age / 14).to_i32() % 1000) % 4 < 2
+        if is_high { screen.rect(kit.MAROON, x, STREAM_TOP + 1, 6, 1) }
+        screen.rect(kit.RED, x, STREAM_TOP + (if is_high { 1 } else { 2 }), 6, 1)
+    }
+}
+
+priv fn draw_red_cell(life: u8, x: i32, y: i32, mut screen: kit.Screen) {
+    if life == RED_LIFE { screen.picture(RED_CELL, x, y) } else if life > 0 { screen.picture(HURT_CELL, x, y) }
+}
+
+/// A germ. When it swells it gets a light edge, and its two halves move apart.
+priv fn draw_germ(kind: u8, x: i32, y: i32, swell: u32, is_leaning: bool, mut screen: kit.Screen) {
+    let art = GERMS[(kind - 1).to_u64()]
+    let flip = if is_leaning { kit.Flip.Sideways } else { kit.Flip.None }
+    if swell == 0 {
+        screen.picture_flipped(art, x, y, flip)
+        return
+    }
+    let apart = (swell * 4 / SWELL_STEPS).to_i32() + (if swell / 6 % 2 == 0 { 0 } else { 1 })
+    for side in [0 - apart, apart] {
+        for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] { screen.shape(art, x + side + dx, y + dy, kit.BONE) }
+    }
+    screen.picture(art, x - apart, y)
+    screen.picture_flipped(art, x + apart, y, .Sideways)
+}
+
+priv fn Game.draw_hero(game: Game, age: u32, mut screen: kit.Screen) {
+    let (x, bob) = (game.drop / PIXEL, (age / 30 % 2).to_i32())
+    match game.phase {
+        .Ending => return
+        .Hurt => {
+            // The next one comes up out of the stream.
+            if game.time < HURT_STEPS / 2 { return }
+            draw_hero_at(x, DROP_TOP - 3 + (HURT_STEPS - game.time).to_i32() / 2, 0, false, mut screen)
+            return
+        }
+        _ => {}
+    }
+    if game.safe > 0 && game.safe / 5 % 2 == 1 { return }
+    // It dips when it throws something, and looks at the nearest shot.
+    let dip: i32 = if game.phase is .Playing && game.reload > RELOAD - 4 { 1 } else { 0 }
+    let look: i32 = 0
+    let highest: i32 = 0
+    for shot in game.shots {
+        if shot.kind == FREE || shot.y < highest { continue }
+        highest = shot.y
+        look = std.num.clamp((shot.x - game.drop) / (10 * PIXEL), -1, 1)
+    }
+    draw_hero_at(x, DROP_TOP - 3 + bob + dip, look, game.phase is .Cleared, mut screen)
+}
+
+/// The hero around `x`. It looks up to where the germs are.
+priv fn draw_hero_at(x: i32, y: i32, look: i32, is_happy: bool, mut screen: kit.Screen) {
+    screen.picture(HERO, x - 5, y)
+    for eye in [x - 3, x + 1] {
+        if is_happy {
+            screen.rect(kit.INK, eye, y + 7, 3, 1)
+            screen.dot(kit.INK, eye + 1, y + 6)
+        } else {
+            screen.rect(kit.BONE, eye, y + 6, 3, 3)
+            screen.rect(kit.INK, eye + (look + 1) / 2, y + 6, 2, 2)
+        }
+    }
+    screen.rect(kit.INK, x - 1, y + 10, 2, 1)
+}
+
+// The menu's picture: the swarm sways, one germ divides, and the drop hits one each time.
+priv const COVER_STEPS: u32 = 320
+/// Which germs are hit, by row and column, one every 64 steps.
+priv const COVER_HITS: [(i32, i32); 4] = [(2, 2), (2, 5), (2, 3), (1, 5)]
+priv const COVER_BEAT: u32 = 64
+
+/// Where the swarm of the menu's picture is.
+priv fn cover_sway(time: u32) -> i32 {
+    let way = (time % 160).to_i32()
+    13 + (if way < 80 { way } else { 160 - way }) * 14 / 80
+}
+
+/// The middle of the germ that the drop goes for in this beat.
+priv fn cover_target(beat: u32) -> i32 {
+    let (_, column) = COVER_HITS[(beat % 4).to_u64()]
+    // The antibody is up there 40 steps into the beat.
+    cover_sway(beat * COVER_BEAT + 40) + column * PLACE_WIDTH + 6
+}
+
+priv fn draw_cover(tick: u32, mut screen: kit.Screen) {
+    let time = tick % COVER_STEPS
+    screen.clear(kit.INK)
+    screen.flow(tick, 0, 0, kit.WIDTH, 96)
+    screen.rect(kit.MAROON, 0, 92, kit.WIDTH, 4)
+    screen.rect(kit.RED, 0, 91, kit.WIDTH, 1)
+    let left = cover_sway(time)
+    // In the last beat the swarm starts over from above.
+    let above: i32 = if time < 30 { 30 - time.to_i32() } else { 0 }
+    for row in 0i32..3 {
+        for column in 0i32..9 {
+            if (row == 0 && (column < 2 || column > 6)) || (row == 2 && column % 8 == 0) { continue }
+            let (x, y) = (left + column * PLACE_WIDTH, 5 + row * PLACE_HEIGHT - above)
+            let hit = cover_hit(row, column)
+            if time >= hit + 14 { continue }
+            if time >= hit {
+                let size = 3 + (time - hit).to_i32()
+                for side in [0 - size, size] {
+                    screen.rect(kit.BONE, x + 5 + side, y + 4, 2, 2)
+                    screen.rect(kit.PEACH, x + 5, y + 4 + side, 2, 2)
+                    screen.rect(kit.GOLD, x + 5 + side * 2 / 3, y + 4 + side * 2 / 3, 2, 2)
+                    screen.rect(kit.GOLD, x + 5 + side * 2 / 3, y + 4 - side * 2 / 3, 2, 2)
+                }
+                continue
+            }
+            // The one that is hit last swells first.
+            let swell = if row == 1 && column == 5 && time > 150 { std.num.min(time - 150, SWELL_STEPS) } else { 0 }
+            draw_germ((3 - row).to_u8(), x, y, swell, wiggles((row * 8 + column).to_u64(), tick), mut screen)
+        }
+    }
+    // The drop goes from one place to the next, and throws an antibody there.
+    let beat = time / COVER_BEAT
+    let inside = (time % COVER_BEAT).to_i32()
+    let from = if beat == 0 { MIDDLE } else { cover_target(beat - 1) }
+    let to = if beat < 4 { cover_target(beat) } else { MIDDLE }
+    let x = from + (to - from) * std.num.min(inside, 16) / 16
+    if beat < 4 && inside >= 18 && time < cover_hit_time(beat) { screen.picture(ANTIBODY, x - 2, 74 - (inside - 18) * 2) }
+    // One shot falls beside it.
+    let fall = (time % 160).to_i32()
+    if fall > 60 && fall < 150 { screen.picture(ROUND_SHOT, 118 - (time / 160).to_i32() * 94, 36 + (fall - 60) * 2 / 3) }
+    draw_hero_at(x, 78 + (tick / 30 % 2).to_i32(), 0, beat == 4, mut screen)
+}
+
+/// When this germ is hit in the menu's picture, or later than it ever gets.
+priv fn cover_hit(row: i32, column: i32) -> u32 {
+    for i in 0..COVER_HITS.len() { if COVER_HITS[i] == (row, column) { return cover_hit_time(i.to_u32()) } }
+    COVER_STEPS
+}
+
+/// The antibody starts 18 steps into the beat, and flies two pixels in a step.
+priv fn cover_hit_time(beat: u32) -> u32 {
+    let (row, _) = COVER_HITS[(beat % 4).to_u64()]
+    beat * COVER_BEAT + 18 + ((74 - 5 - (row + 1) * PLACE_HEIGHT + 3) / 2).to_u32()
+}

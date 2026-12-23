@@ -1,0 +1,656 @@
+/// The rules of Swarm.
+///
+/// A swarm of germs sways from side to side at the top of a vessel, and comes a little lower at each
+/// wall. Below, a drop throws antibodies up at it, all by itself: the player only moves the drop. An
+/// antibody that hits brings the next one sooner. The germs shoot back, each kind in its own way. Three
+/// rafts of red cells stop their shots, and wear away. When all germs are gone, the next wave comes.
+///
+/// Our own twist: germs divide. Now and then one that has a free place beside it swells, and after a
+/// while there are two. While it swells it is worth three times as much, and whoever hits it in time
+/// stops it. Each wave can only divide so often, so every wave ends.
+///
+/// Everything is counted in whole numbers, 256 to a pixel. One step is played in five parts, and in each
+/// part nothing moves more than a pixel. So nothing gets through anything, however fast it is.
+namespace swarm
+
+/// One pixel.
+pub const PIXEL: i32 = 256
+/// In how many parts a step is played. The drop is the fastest, with a pixel in each part.
+priv const PARTS: i32 = 5
+
+/// The inside of the vessel, in pixels of the screen.
+pub const LEFT: i32 = kit.VESSEL_LEFT
+pub const RIGHT: i32 = kit.VESSEL_RIGHT
+
+/// How big the place of a germ is, and the germ in the middle of it. The gap between two germs is
+/// smaller than an antibody.
+pub const PLACE_WIDTH: i32 = 13
+pub const PLACE_HEIGHT: i32 = 11
+pub const GERM_WIDTH: i32 = 11
+pub const GERM_HEIGHT: i32 = 8
+/// Where the swarm's first place is when a wave starts.
+priv const SWARM_LEFT: i32 = 20
+priv const SWARM_TOP: i32 = 28
+/// How far it comes down in a step, in 256ths, until it's as low as it should be.
+priv const SINKING: i32 = 96
+/// When the germs reach the drop, they are washed back up this far, in pixels.
+priv const WASHED_BACK: i32 = 60
+
+/// The drop, as wide and as high as it can be hit.
+pub const DROP_WIDTH: i32 = 8
+pub const DROP_HEIGHT: i32 = 10
+pub const DROP_TOP: i32 = 171
+/// How near its middle gets to a wall, and how fast it moves at most, in 256ths of a pixel in a step.
+priv const DROP_MARGIN: i32 = 7
+priv const DROP_SPEED: i32 = 1280
+
+/// Three rafts, each two rows of four red cells.
+pub const RAFT_COUNT: i32 = 3
+priv const RAFT_LEFT: i32 = 18
+priv const RAFT_DISTANCE: i32 = 42
+pub const RAFT_COLUMNS: i32 = 4
+pub const RAFT_TOP: i32 = 148
+pub const RED_WIDTH: i32 = 6
+pub const RED_HEIGHT: i32 = 5
+priv const RED_COUNT: u64 = 24
+/// How many shots a red cell takes.
+pub const RED_LIFE: u8 = 2
+
+/// An antibody, and how far it flies in a step, in 256ths.
+pub const ANTIBODY_WIDTH: i32 = 3
+pub const ANTIBODY_HEIGHT: i32 = 6
+priv const ANTIBODY_SPEED: i32 = 800
+priv const MOST_ANTIBODIES: u64 = 4
+/// Steps until the next antibody, and after one has hit.
+priv const RELOAD: u32 = 38
+priv const RELOAD_AFTER_HIT: u32 = 18
+
+/// What germs shoot, and how far it falls in a step in the first wave, for each kind of germ.
+pub const SHOT_WIDTH: i32 = 4
+pub const SHOT_HEIGHT: i32 = 5
+priv const SHOT_SPEEDS: [i32; 4] = [0, 190, 330, 160]
+priv const MOST_SHOTS: u64 = 6
+/// The shot of a spiral goes this far sideways in a step, and turns after this many.
+priv const SWAY: i32 = 128
+priv const SWAY_STEPS: u32 = 32
+
+/// How long a germ swells before it is two.
+pub const SWELL_STEPS: u32 = 110
+
+/// What each kind of germ is worth, and how many times that while it swells.
+priv const GERM_POINTS: [u32; 4] = [0, 10, 20, 30]
+priv const SWOLLEN_WORTH: u32 = 3
+priv const WAVE_POINTS: u32 = 50
+/// For each shot that a red cell can still take at the end of a wave.
+priv const RED_POINTS: u32 = 2
+
+/// How many drops can wait for their turn, and how many do at the start. Every second wave brings one.
+pub const MOST_SPARES: u32 = 3
+priv const FIRST_SPARES: u32 = 2
+priv const WAVES_PER_DROP: u32 = 2
+
+/// In the first wave, nothing is shot and nothing divides for so many steps.
+priv const QUIET_SHOTS: u32 = 480
+priv const QUIET_DIVISIONS: u32 = 600
+
+priv const COMING_STEPS: u32 = 90
+priv const HURT_STEPS: u32 = 80
+/// A new drop can't be hit for this long.
+priv const SAFE_STEPS: u32 = 120
+priv const CLEARED_STEPS: u32 = 100
+priv const ENDING_STEPS: u32 = 100
+
+/// The places of the sounds in `Game.sounds`. The first three are for the kinds of germs.
+priv const SOUND_HIT: u32 = 0
+priv const SOUND_BURST: u32 = 3
+priv const SOUND_THROW: u32 = 4
+priv const SOUND_SHOT: u32 = 5
+priv const SOUND_SWELL: u32 = 6
+priv const SOUND_DIVIDE: u32 = 7
+priv const SOUND_RED_CELL: u32 = 8
+priv const SOUND_HURT: u32 = 9
+priv const SOUND_WASHED: u32 = 10
+priv const SOUND_WAVE: u32 = 11
+priv const SOUND_CLEARED: u32 = 12
+priv const SOUND_END: u32 = 13
+
+@derive(Copy, Eq, Show)
+pub enum Phase {
+    /// The swarm comes in from the top.
+    Coming
+    Playing
+    /// The drop was hit, and another one gets ready.
+    Hurt
+    /// All germs are gone, and the next wave gets ready.
+    Cleared
+    Ending
+}
+
+/// The top left corner of something that flies.
+@derive(Copy, Eq, Show)
+priv struct Antibody { is_there: bool, x: i32, y: i32 }
+
+priv const NO_ANTIBODY: Antibody = Antibody { is_there: false, x: 0, y: 0 }
+
+@derive(Copy, Eq, Show)
+priv struct Shot {
+    /// The kind of germ that shot it, or `FREE` when there is none.
+    kind: u8
+    x: i32
+    y: i32
+    age: u32
+}
+
+priv const NO_SHOT: Shot = Shot { kind: FREE, x: 0, y: 0, age: 0 }
+
+/// A germ that divides.
+@derive(Copy, Eq, Show)
+priv struct Swelling { place: u64, time: u32 }
+
+pub struct Game {
+    priv random: std.rand.Rng
+    priv wave: u32
+    priv phase: Phase
+    /// Steps since the phase began.
+    priv time: u32
+    priv spares: u32
+    /// Steps for which the drop can't be hit.
+    priv safe: u32
+
+    /// The kind of germ in each place, row by row.
+    priv germs: [u8; 48]
+    /// How many the wave started with, and how many there are now.
+    priv first_count: i32
+    priv count: i32
+    /// The top left corner of the first place.
+    priv swarm_x: i32
+    priv swarm_y: i32
+    priv is_right: bool
+    /// How far the swarm still has to come down.
+    priv sinking: i32
+    priv swelling: Option<Swelling>
+    priv divide_wait: u32
+    priv divisions: u32
+
+    priv shots: [Shot; 6]
+    priv shot_wait: u32
+    priv antibodies: [Antibody; 4]
+    priv reload: u32
+    /// How many shots each red cell can still take.
+    priv red_cells: [u8; 24]
+
+    /// The middle of the drop, and where the player wants it.
+    priv drop: i32
+    priv wish: i32
+    priv push: kit.Push
+
+    /// Steps since the start, for things that move by themselves.
+    priv age: u32
+}
+
+pub fn new_game(seed: u32) -> Game {
+    let game = Game {
+        random: std.rand.seeded(seed.to_u64())
+        wave: 0
+        phase: .Coming
+        time: 0
+        spares: FIRST_SPARES
+        safe: 0
+        germs: [FREE; 48]
+        first_count: 0
+        count: 0
+        swarm_x: 0
+        swarm_y: 0
+        is_right: true
+        sinking: 0
+        swelling: .None
+        divide_wait: 0
+        divisions: 0
+        shots: [NO_SHOT; 6]
+        shot_wait: 0
+        antibodies: [NO_ANTIBODY; 4]
+        reload: 0
+        red_cells: [RED_LIFE; 24]
+        drop: 72 * PIXEL
+        wish: 72 * PIXEL
+        push: kit.Push.new()
+        age: 0
+    }
+    start_wave(mut game)
+    game
+}
+
+/// Waves cleared so far.
+pub fn Game.wave(game: Game) -> u32 { game.wave }
+
+pub fn Game.phase(game: Game) -> Phase { game.phase }
+
+priv fn Game.turn(mut game: Game, phase: Phase) {
+    game.phase = phase
+    game.time = 0
+}
+
+priv fn start_wave(mut game: Game) {
+    let hard = hardness(game.wave)
+    game.germs = WAVES[game.wave.to_u64() % WAVE_COUNT]
+    game.count = 0
+    for germ in game.germs { if germ != FREE { game.count += 1 } }
+    game.first_count = game.count
+    game.swarm_x = SWARM_LEFT * PIXEL
+    game.swarm_y = SWARM_TOP * PIXEL
+    game.is_right = game.wave % 2 == 0
+    game.sinking = 0
+    game.swelling = .None
+    game.divisions = hard.divisions
+    game.divide_wait = if game.wave == 0 { QUIET_DIVISIONS } else { hard.divide_wait }
+    game.shot_wait = if game.wave == 0 { QUIET_SHOTS } else { hard.shot_wait }
+    game.clear_air()
+    game.turn(.Coming)
+}
+
+priv fn Game.clear_air(mut game: Game) {
+    game.shots = [NO_SHOT; 6]
+    game.antibodies = [NO_ANTIBODY; 4]
+    game.reload = RELOAD
+}
+
+/// Moves on by one step.
+pub fn Game.advance(mut game: Game, input: kit.Input, mut stage: kit.Stage) {
+    game.age += 1
+    game.time += 1
+    let least = (LEFT + DROP_MARGIN) * PIXEL
+    let most = (RIGHT - DROP_MARGIN) * PIXEL
+    game.wish = std.num.clamp(game.wish + game.push.take_step(input) + input.drag.to_i32() * PIXEL, least, most)
+    let way = std.num.clamp(game.wish - game.drop, 0 - DROP_SPEED, DROP_SPEED)
+    if game.phase is .Playing {
+        game.play_step(way, mut stage)
+        return
+    }
+    game.drop += way
+    match game.phase {
+        .Playing => {}
+        .Coming => {
+            if game.time == 1 { stage.play(SOUND_WAVE) }
+            if game.time >= COMING_STEPS { game.turn(.Playing) }
+        }
+        .Hurt => {
+            if game.time >= HURT_STEPS {
+                game.safe = SAFE_STEPS
+                game.turn(.Playing)
+            }
+        }
+        .Cleared => {
+            if game.time >= CLEARED_STEPS {
+                game.wave += 1
+                if game.wave % WAVES_PER_DROP == 0 && game.spares < MOST_SPARES { game.spares += 1 }
+                // The rafts grow back a little.
+                for red in mut game.red_cells { if red < RED_LIFE { red += 1 } }
+                start_wave(mut game)
+            }
+        }
+        .Ending => if game.time >= ENDING_STEPS { stage.finish(false) }
+    }
+}
+
+/// How far something moves in one of the parts of a step, so that all parts together are `way`.
+priv fn part_of(way: i32, part: i32) -> i32 { way * (part + 1) / PARTS - way * part / PARTS }
+
+priv fn Game.play_step(mut game: Game, way: i32, mut stage: kit.Stage) {
+    game.safe -= std.num.min(game.safe, 1)
+    game.divide(mut stage)
+    game.throw_antibody(mut stage)
+    game.shoot(mut stage)
+    let hard = hardness(game.wave)
+    let speed = hard.speed + (game.first_count - game.count) * hard.rush
+    let sinking = std.num.min(game.sinking, SINKING)
+    game.sinking -= sinking
+    for part in 0..PARTS {
+        game.drop += part_of(way, part)
+        game.swarm_y += part_of(sinking, part)
+        game.sway(part_of(std.num.clamp(speed, 0, PIXEL), part), hard.descent)
+        game.move_antibodies(part, mut stage)
+        if game.count == 0 {
+            game.clear_wave(mut stage)
+            return
+        }
+        game.eat_rafts(mut stage)
+        if game.move_shots(part, hard.shot_speed, mut stage) || game.has_landed() {
+            game.lose_drop(mut stage)
+            return
+        }
+    }
+    for shot in mut game.shots { if shot.kind != FREE { shot.age += 1 } }
+}
+
+/// The first and the last column with a germ in it.
+priv fn Game.edges(game: Game) -> (i32, i32) {
+    let first: i32 = COLUMNS.to_i32()
+    let last: i32 = -1
+    for place in 0..PLACE_COUNT {
+        if game.germs[place] == FREE { continue }
+        let column = (place % COLUMNS).to_i32()
+        first = std.num.min(first, column)
+        last = std.num.max(last, column)
+    }
+    (first, last)
+}
+
+/// Moves the swarm sideways. At a wall it turns, and has further to come down.
+priv fn Game.sway(mut game: Game, way: i32, descent: i32) {
+    let (first, last) = game.edges()
+    let least = (LEFT - first * PLACE_WIDTH) * PIXEL
+    let most = (RIGHT - (last + 1) * PLACE_WIDTH) * PIXEL
+    game.swarm_x += if game.is_right { way } else { 0 - way }
+    if (game.is_right && game.swarm_x >= most) || (!game.is_right && game.swarm_x <= least) {
+        game.swarm_x = std.num.clamp(game.swarm_x, least, most)
+        game.is_right = !game.is_right
+        game.sinking += descent * PIXEL
+    }
+}
+
+/// The top left corner of the germ in a place.
+pub fn Game.germ_corner(game: Game, place: u64) -> (i32, i32) {
+    let column = (place % COLUMNS).to_i32()
+    let row = (place / COLUMNS).to_i32()
+    (game.swarm_x + (column * PLACE_WIDTH + 1) * PIXEL, game.swarm_y + (row * PLACE_HEIGHT + 1) * PIXEL)
+}
+
+/// The top left corner of a red cell.
+priv fn red_corner(at: u64) -> (i32, i32) {
+    let (raft, inside) = (at.to_i32() / 8, at.to_i32() % 8)
+    let x = RAFT_LEFT + raft * RAFT_DISTANCE + inside % RAFT_COLUMNS * RED_WIDTH
+    (x * PIXEL, (RAFT_TOP + inside / RAFT_COLUMNS * RED_HEIGHT) * PIXEL)
+}
+
+/// Whether two boxes share something. `x`, `y` are in 256ths of a pixel and sizes in pixels.
+priv fn meet(x: i32, y: i32, width: i32, height: i32, other_x: i32, other_y: i32, other_width: i32, other_height: i32) -> bool {
+    x < other_x + other_width * PIXEL && other_x < x + width * PIXEL && y < other_y + other_height * PIXEL && other_y < y + height * PIXEL
+}
+
+// ---- What the drop throws ----
+
+priv fn Game.throw_antibody(mut game: Game, mut stage: kit.Stage) {
+    game.reload -= std.num.min(game.reload, 1)
+    if game.reload > 0 { return }
+    for antibody in mut game.antibodies {
+        if antibody.is_there { continue }
+        antibody = Antibody { is_there: true, x: game.drop - ANTIBODY_WIDTH * PIXEL / 2, y: (DROP_TOP - ANTIBODY_HEIGHT) * PIXEL }
+        game.reload = RELOAD
+        stage.play(SOUND_THROW)
+        return
+    }
+}
+
+priv fn Game.move_antibodies(mut game: Game, part: i32, mut stage: kit.Stage) {
+    for i in 0..MOST_ANTIBODIES {
+        if !game.antibodies[i].is_there { continue }
+        game.antibodies[i].y -= part_of(ANTIBODY_SPEED, part)
+        let (x, y) = (game.antibodies[i].x, game.antibodies[i].y)
+        if y < (kit.VESSEL_TOP - ANTIBODY_HEIGHT) * PIXEL {
+            game.antibodies[i] = NO_ANTIBODY
+            continue
+        }
+        // The lowest germ that it touches, and the first one from the left.
+        for upside_down in 0..PLACE_COUNT {
+            let row = ROWS - 1 - upside_down / COLUMNS
+            let place = row * COLUMNS + upside_down % COLUMNS
+            if game.germs[place] == FREE { continue }
+            let (germ_x, germ_y) = game.germ_corner(place)
+            if !meet(x, y, ANTIBODY_WIDTH, ANTIBODY_HEIGHT, germ_x, germ_y, GERM_WIDTH, GERM_HEIGHT) { continue }
+            game.antibodies[i] = NO_ANTIBODY
+            game.reload = std.num.min(game.reload, RELOAD_AFTER_HIT)
+            game.hit(place, mut stage)
+            break
+        }
+    }
+}
+
+priv fn Game.hit(mut game: Game, place: u64, mut stage: kit.Stage) {
+    let kind = game.germs[place]
+    let points = GERM_POINTS[kind.to_u64()]
+    let (x, y) = game.germ_corner(place)
+    let (middle_x, middle_y) = (x / PIXEL + GERM_WIDTH / 2, y / PIXEL + GERM_HEIGHT / 2)
+    let is_swollen = if game.swelling is .Some(swelling) { swelling.place == place } else { false }
+    game.germs[place] = FREE
+    game.count -= 1
+    stage.burst(middle_x, middle_y, GERM_COLORS[kind.to_u64()], if is_swollen { 22 } else { 9 })
+    if is_swollen {
+        game.swelling = .None
+        points *= SWOLLEN_WORTH
+        stage.show_points(points, middle_x, middle_y - 4)
+        stage.play(SOUND_BURST)
+    } else {
+        stage.play(SOUND_HIT + kind.to_u32() - 1)
+    }
+    stage.score += points
+}
+
+// ---- What the germs do ----
+
+/// Free places right beside this one, in a row or a column, inside the vessel as the swarm is now.
+priv fn free_beside(game: Game, place: u64) -> [Option<u64>; 4] {
+    let (column, row) = (place % COLUMNS, place / COLUMNS)
+    let found: [Option<u64>; 4] = [.None; 4]
+    if column > 0 { found[0] = .Some(place - 1) }
+    if column + 1 < COLUMNS { found[1] = .Some(place + 1) }
+    if row > 0 { found[2] = .Some(place - COLUMNS) }
+    if row + 1 < ROWS { found[3] = .Some(place + COLUMNS) }
+    for beside in mut found {
+        let .Some(other) = beside else { continue }
+        let left = game.swarm_x + (other % COLUMNS).to_i32() * PLACE_WIDTH * PIXEL
+        let is_inside = left >= LEFT * PIXEL && left + PLACE_WIDTH * PIXEL <= RIGHT * PIXEL
+        if game.germs[other] != FREE || !is_inside { beside = .None }
+    }
+    found
+}
+
+/// Picks one of those that are there, each equally likely. Without any it asks for no random number.
+priv fn pick(options: [Option<u64>], mut random: std.rand.Rng) -> Option<u64> {
+    let count: u64 = 0
+    for option in options { if option.is_some() { count += 1 } }
+    if count == 0 { return .None }
+    let left = random.below(count)
+    for option in options {
+        if option.is_none() { continue }
+        if left == 0 { return option }
+        left -= 1
+    }
+    .None
+}
+
+/// Lets a germ swell now and then, and makes two of it when it's time.
+priv fn Game.divide(mut game: Game, mut stage: kit.Stage) {
+    if game.swelling is .Some(swelling) {
+        if swelling.time + 1 < SWELL_STEPS {
+            game.swelling = .Some(Swelling { place: swelling.place, time: swelling.time + 1 })
+            return
+        }
+        game.swelling = .None
+        let free = free_beside(game, swelling.place)
+        if pick(free, mut game.random) is .Some(place) {
+            game.germs[place] = game.germs[swelling.place]
+            game.count += 1
+            game.divisions -= 1
+            stage.play(SOUND_DIVIDE)
+        }
+        return
+    }
+    if game.divisions == 0 { return }
+    game.divide_wait -= std.num.min(game.divide_wait, 1)
+    if game.divide_wait > 0 { return }
+    game.divide_wait = hardness(game.wave).divide_wait
+    let ready: [Option<u64>; 48] = [.None; 48]
+    for place in 0..PLACE_COUNT {
+        if game.germs[place] == FREE { continue }
+        for beside in free_beside(game, place) { if beside.is_some() { ready[place] = .Some(place) } }
+    }
+    if pick(ready, mut game.random) is .Some(place) {
+        game.swelling = .Some(Swelling { place, time: 0 })
+        stage.play(SOUND_SWELL)
+    }
+}
+
+/// Lets a germ shoot now and then. Only those with no other germ below them do. Half of the time it's
+/// the one nearest above the drop.
+priv fn Game.shoot(mut game: Game, mut stage: kit.Stage) {
+    game.shot_wait -= std.num.min(game.shot_wait, 1)
+    if game.shot_wait > 0 { return }
+    let hard = hardness(game.wave)
+    let slot: Option<u64> = .None
+    for i in 0..hard.most_shots { if game.shots[i].kind == FREE && slot.is_none() { slot = .Some(i) } }
+    let .Some(free) = slot else { return }
+    let lowest: [Option<u64>; 8] = [.None; 8]
+    for place in 0..PLACE_COUNT { if game.germs[place] != FREE { lowest[place % COLUMNS] = .Some(place) } }
+    let nearest: Option<u64> = .None
+    let nearest_way: i32 = RIGHT * PIXEL
+    for place in lowest {
+        let .Some(germ) = place else { continue }
+        let way = (game.germ_corner(germ).0 + GERM_WIDTH * PIXEL / 2 - game.drop).abs()
+        if way < nearest_way {
+            nearest = place
+            nearest_way = way
+        }
+    }
+    let chosen = if game.random.below(2) == 0 { nearest } else { pick(lowest, mut game.random) }
+    let .Some(place) = chosen else { return }
+    let (x, y) = game.germ_corner(place)
+    game.shots[free] = Shot {
+        kind: game.germs[place]
+        x: x + (GERM_WIDTH - SHOT_WIDTH) * PIXEL / 2
+        y: y + (GERM_HEIGHT - 2) * PIXEL
+        age: 0
+    }
+    game.shot_wait = hard.shot_wait / 2 + game.random.below(hard.shot_wait.to_u64()).to_u32()
+    stage.play(SOUND_SHOT)
+}
+
+/// Where a shot is after one part of a step. Only the shot of a spiral goes sideways.
+priv fn fly_on(shot: Shot, part: i32, speed: i32) -> Shot {
+    let next = shot
+    next.y += part_of(SHOT_SPEEDS[shot.kind.to_u64()] * speed / 32, part)
+    if shot.kind == SPIRAL {
+        // It starts in the middle, so the first way is half as long.
+        let is_right = (shot.age + SWAY_STEPS / 2) / SWAY_STEPS % 2 == 0
+        let way = part_of(SWAY, part)
+        next.x = std.num.clamp(shot.x + (if is_right { way } else { 0 - way }), LEFT * PIXEL, (RIGHT - SHOT_WIDTH) * PIXEL)
+    }
+    next
+}
+
+/// Moves the shots by one part of a step. True when one hits the drop.
+priv fn Game.move_shots(mut game: Game, part: i32, speed: i32, mut stage: kit.Stage) -> bool {
+    for i in 0..MOST_SHOTS {
+        if game.shots[i].kind == FREE { continue }
+        let shot = fly_on(game.shots[i], part, speed)
+        game.shots[i] = shot
+        if shot.y >= kit.HEIGHT * PIXEL {
+            game.shots[i] = NO_SHOT
+            continue
+        }
+        if game.hit_raft(shot, mut stage) {
+            game.shots[i] = NO_SHOT
+            continue
+        }
+        if game.safe == 0 && meet(shot.x, shot.y, SHOT_WIDTH, SHOT_HEIGHT, game.drop - DROP_WIDTH * PIXEL / 2, DROP_TOP * PIXEL, DROP_WIDTH, DROP_HEIGHT) { return true }
+    }
+    false
+}
+
+/// Whether a red cell stops this shot. The first one that it touches takes the harm.
+priv fn Game.hit_raft(mut game: Game, shot: Shot, mut stage: kit.Stage) -> bool {
+    if shot.y + SHOT_HEIGHT * PIXEL <= RAFT_TOP * PIXEL || shot.y >= (RAFT_TOP + 2 * RED_HEIGHT) * PIXEL { return false }
+    for at in 0..RED_COUNT {
+        let (x, y) = red_corner(at)
+        if game.red_cells[at] == 0 || !meet(shot.x, shot.y, SHOT_WIDTH, SHOT_HEIGHT, x, y, RED_WIDTH, RED_HEIGHT) { continue }
+        game.red_cells[at] -= 1
+        stage.burst(x / PIXEL + 3, y / PIXEL + 2, kit.RED, if game.red_cells[at] == 0 { 8 } else { 3 })
+        stage.play(SOUND_RED_CELL)
+        return true
+    }
+    false
+}
+
+/// Germs that come down to the rafts eat the red cells they touch.
+priv fn Game.eat_rafts(mut game: Game, mut stage: kit.Stage) {
+    if game.swarm_y + ROWS.to_i32() * PLACE_HEIGHT * PIXEL <= RAFT_TOP * PIXEL { return }
+    for at in 0..RED_COUNT {
+        if game.red_cells[at] == 0 { continue }
+        let (x, y) = red_corner(at)
+        for place in 0..PLACE_COUNT {
+            if game.germs[place] == FREE { continue }
+            let (germ_x, germ_y) = game.germ_corner(place)
+            if !meet(x, y, RED_WIDTH, RED_HEIGHT, germ_x, germ_y, GERM_WIDTH, GERM_HEIGHT) { continue }
+            game.red_cells[at] = 0
+            stage.burst(x / PIXEL + 3, y / PIXEL + 2, kit.RED, 8)
+            stage.play(SOUND_RED_CELL)
+            break
+        }
+    }
+}
+
+/// Whether a germ is as low as the drop.
+priv fn Game.has_landed(game: Game) -> bool {
+    for place in 0..PLACE_COUNT {
+        if game.germs[place] != FREE && game.germ_corner(place).1 + GERM_HEIGHT * PIXEL > DROP_TOP * PIXEL { return true }
+    }
+    false
+}
+
+/// The drop was hit, or the germs are down at the bottom.
+priv fn Game.lose_drop(mut game: Game, mut stage: kit.Stage) {
+    stage.shake(24)
+    stage.burst(game.drop / PIXEL, DROP_TOP + 5, kit.RED, 34)
+    if game.has_landed() {
+        // A gush of blood washes the swarm back up.
+        game.swarm_y = std.num.max(game.swarm_y - WASHED_BACK * PIXEL, SWARM_TOP * PIXEL)
+        game.sinking = 0
+        stage.play(SOUND_WASHED)
+    }
+    game.clear_air()
+    if game.spares == 0 {
+        stage.play(SOUND_END)
+        game.turn(.Ending)
+        return
+    }
+    game.spares -= 1
+    stage.play(SOUND_HURT)
+    game.turn(.Hurt)
+}
+
+priv fn Game.clear_wave(mut game: Game, mut stage: kit.Stage) {
+    let points = WAVE_POINTS
+    for red in game.red_cells { points += red.to_u32() * RED_POINTS }
+    stage.score += points
+    stage.show_points(points, 72, 74)
+    stage.play(SOUND_CLEARED)
+    game.clear_air()
+    game.turn(.Cleared)
+}
+
+/// Adds everything that decides what happens next.
+priv fn add_state(game: Game, mut hash: kit.Hash) {
+    // A copy, since asking for a number moves the real one on.
+    let random = game.random.clone()
+    hash.add(random.next())
+    hash.add(game.wave.to_u64() << 32 | game.time.to_u64())
+    hash.add(match game.phase { .Coming => 0, .Playing => 1, .Hurt => 2, .Cleared => 3, .Ending => 4 })
+    hash.add(game.spares.to_u64() << 32 | game.safe.to_u64())
+    hash.add_bytes(game.germs)
+    hash.add(game.first_count.to_u64() << 32 | game.count.to_u64())
+    hash.add(game.swarm_x.to_u32().to_u64() << 32 | game.swarm_y.to_u32().to_u64())
+    hash.add(game.sinking.to_u64() << 1 | (if game.is_right { 1 } else { 0 }))
+    if game.swelling is .Some(swelling) { hash.add(swelling.place << 32 | swelling.time.to_u64() | 1 << 60) }
+    hash.add(game.divide_wait.to_u64() << 32 | game.divisions.to_u64())
+    for shot in game.shots {
+        hash.add(shot.x.to_u32().to_u64() << 32 | shot.y.to_u32().to_u64())
+        hash.add(shot.kind.to_u64() << 32 | shot.age.to_u64())
+    }
+    for antibody in game.antibodies {
+        hash.add(antibody.x.to_u32().to_u64() << 32 | antibody.y.to_u32().to_u64())
+        hash.add(if antibody.is_there { 1 } else { 0 })
+    }
+    hash.add(game.shot_wait.to_u64() << 32 | game.reload.to_u64())
+    hash.add_bytes(game.red_cells)
+    hash.add(game.drop.to_u32().to_u64() << 32 | game.wish.to_u32().to_u64())
+    hash.add(game.push.speed.to_u64() << 32 | game.age.to_u64())
+}

@@ -1,0 +1,76 @@
+/// Every sound in Swarm, as text. See `kit/tune.blood` for how to read it.
+namespace swarm
+
+priv fn game_sounds() -> Vec<kit.Tune> {
+    [
+        HIT_ROUND.clone()
+        HIT_ROD.clone()
+        HIT_SPIRAL.clone()
+        BURST.clone()
+        THROW.clone()
+        SHOT.clone()
+        SWELL.clone()
+        DIVIDE.clone()
+        RED_CELL_HIT.clone()
+        HURT.clone()
+        WASHED.clone()
+        WAVE.clone()
+        CLEARED.clone()
+        END.clone()
+    ]
+}
+
+priv const HIT_ROUND: kit.Tune = kit.tune(26, [kit.sliding_part(.Square, 26, 5, "g4 d5 -"), kit.part(.Noise, 14, "c7 c6 .")])
+priv const HIT_ROD: kit.Tune = kit.tune(26, [kit.sliding_part(.Square, 26, 5, "b4 f#5 -"), kit.part(.Noise, 14, "c7 c6 .")])
+priv const HIT_SPIRAL: kit.Tune = kit.tune(26, [kit.sliding_part(.Square, 26, 5, "d5 a5 -"), kit.part(.Noise, 14, "c7 c6 .")])
+/// A swollen one pops.
+priv const BURST: kit.Tune = kit.tune(38, [
+    kit.sliding_part(.Square, 34, 4, "g4 b4 d5 g5 b5 -")
+    kit.part(.Noise, 26, "c6 c5 c6 c7 . .")
+])
+/// It is heard all the time, so it's hardly more than a breath.
+priv const THROW: kit.Tune = kit.tune(24, [kit.sliding_part(.Flute, 16, 7, "e5 -")])
+priv const SHOT: kit.Tune = kit.tune(46, [kit.sliding_part(.Reed, 20, -5, "a4 e4 -")])
+priv const SWELL: kit.Tune = kit.tune(70, [kit.sliding_part(.Flute, 42, 3, "d4 e4 d4 f#4 -")])
+priv const DIVIDE: kit.Tune = kit.tune(44, [kit.part(.Reed, 24, "d5 a4 d5 a4"), kit.sliding_part(.Flute, 40, 4, "d4 - a4 -")])
+priv const RED_CELL_HIT: kit.Tune = kit.tune(30, [kit.sliding_part(.Flute, 40, -6, "g3 d3"), kit.part(.Noise, 16, "c5 c4")])
+priv const HURT: kit.Tune = kit.tune(70, [
+    kit.sliding_part(.Square, 38, -7, "d5 a4 f4 d4 - -")
+    kit.part(.Noise, 38, "c5 c5 c4 c3 - .")
+])
+priv const WASHED: kit.Tune = kit.tune(90, [kit.part(.Noise, 36, "c3 c4 c5 c6 c7 c6 c5 ."), kit.sliding_part(.Flute, 40, 5, "d3 f3 a3 d4 - . . .")])
+priv const WAVE: kit.Tune = kit.tune(100, [
+    kit.part(.Reed, 22, "d4 . f4 . a4 - - .")
+    kit.part(.Flute, 42, "d3 - - . d3 - - .")
+])
+priv const CLEARED: kit.Tune = kit.tune(80, [
+    kit.part(.Square, 26, "d5 f#5 a5 d6 . a5 d6 - - -")
+    kit.part(.Flute, 44, "d3 - a3 - d3 - d4 - - -")
+])
+priv const END: kit.Tune = kit.tune(110, [
+    kit.sliding_part(.Square, 40, -5, "d5 - c5 - a4 - f4 d4 - -")
+    kit.part(.Flute, 46, "d3 - . . a2 - d2 - - -")
+    kit.part(.Noise, 32, "c5 c4 . c3 . . . . . .")
+])
+
+/// A busy tune over a bass that never rests, like something that grows.
+priv const MUSIC: kit.Tune = kit.tune(116, [
+    kit.part(.Reed, 11, """
+        d4 . f4 . a4 - g4 f4 | e4 . g4 . c5 - - . | d4 . f4 . a4 - c5 d5 | c5 a4 g4 e4 a4 - - . |
+        a#4 . a4 . g4 - f4 g4 | a4 . g4 . f4 - e4 f4 | g4 . f4 . e4 - c#4 e4 | d4 - - - . . . . |
+        d5 . c5 . a4 - f4 a4 | c5 . a4 . g4 - e4 g4 | f4 . a4 . d5 - f5 d5 | e5 - c5 - a4 - - . |
+        a#4 . d5 . c5 - a#4 a4 | g4 . a#4 . a4 - g4 f4 | e4 . g4 . a4 - c#5 e5 | d5 - - - . . . .
+        """)
+    kit.part(.Flute, 34, """
+        d3 . d3 a2 . d3 . a2 | c3 . c3 g2 . c3 . g2 | d3 . d3 a2 . d3 . a2 | a2 . a2 e3 . a2 . e3 |
+        a#2 . a#2 f3 . a#2 . f3 | f3 . f3 c3 . f3 . c3 | a2 . a2 e3 . a2 . c#3 | d3 . d3 a2 d3 . . . |
+        d3 . d3 a2 . d3 . a2 | c3 . c3 g2 . c3 . g2 | d3 . d3 a2 . d3 . a2 | a2 . a2 e3 . a2 . e3 |
+        a#2 . a#2 f3 . a#2 . f3 | g2 . g2 d3 . g2 . d3 | a2 . a2 e3 . a2 . c#3 | d3 . d3 a2 d3 . . .
+        """)
+    kit.part(.Noise, 5, """
+        c8 . c6 . c8 c8 c6 . | c8 . c6 . c8 . c6 c8 | c8 . c6 . c8 c8 c6 . | c8 . c6 . c8 . c6 c8 |
+        c8 . c6 . c8 c8 c6 . | c8 . c6 . c8 . c6 c8 | c8 . c6 . c8 c8 c6 . | c8 . c6 . c8 . . . |
+        c8 . c6 . c8 c8 c6 . | c8 . c6 . c8 . c6 c8 | c8 . c6 . c8 c8 c6 . | c8 . c6 . c8 . c6 c8 |
+        c8 . c6 . c8 c8 c6 . | c8 . c6 . c8 . c6 c8 | c8 . c6 . c8 c8 c6 . | c8 . c6 . c8 . . .
+        """)
+])

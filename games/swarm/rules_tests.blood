@@ -1,0 +1,482 @@
+namespace swarm
+
+/// How a test plays.
+@derive(Copy)
+priv enum Player {
+    /// Presses anything at any time, and drags wildly.
+    Wild
+    /// Plays like the robot, but now and then it does something else for a while.
+    Clumsy
+    /// Dodges as well as the robot can.
+    Careful
+    /// Does nothing at all.
+    Asleep
+}
+
+/// The buttons and the drag of the next step.
+priv fn play(player: Player, game: Game, last: (u8, i8), step: u64, mut random: std.rand.Rng) -> (u8, i8) {
+    let wild: (u8, i8) = (last.0, 0)
+    if random.below(8) == 0 {
+        let drag = if random.below(3) == 0 { random.below(127).to_i32() - 63 } else { 0 }
+        wild = (random.next().to_u8() & kit.GAME_BUTTONS, drag.to_i8())
+    }
+    match player {
+        .Careful => (robot_buttons(game), robot_drag(game))
+        .Wild => wild
+        .Clumsy => if step / 50 % 8 == 7 { wild } else { (robot_buttons(game), robot_drag(game)) }
+        .Asleep => (0, 0)
+    }
+}
+
+/// Something flat that moves straight from one place to another in a step.
+@derive(Copy)
+priv struct Way { x: i32, y: i32, to_x: i32, to_y: i32, width: i32, height: i32 }
+
+/// Whether two ranges share more than a pixel. The sizes are in pixels.
+priv fn share(a: i32, a_size: i32, b: i32, b_size: i32) -> bool {
+    std.num.min(a + a_size * PIXEL, b + b_size * PIXEL) - std.num.max(a, b) > PIXEL
+}
+
+/// Whether two things were ever more than a pixel deep in one another, at 21 moments of a step.
+priv fn have_met(one: Way, two: Way) -> bool {
+    // Most are so far apart that there's nothing to look at.
+    let nearest = (one.x + one.width * PIXEL / 2 - two.x - two.width * PIXEL / 2).abs()
+    if nearest > (one.width + two.width) * PIXEL / 2 + 16 * PIXEL { return false }
+    for i in 0i32..=20 {
+        let x = one.x + (one.to_x - one.x) * i / 20
+        let other_x = two.x + (two.to_x - two.x) * i / 20
+        if !share(x, one.width, other_x, two.width) { continue }
+        let y = one.y + (one.to_y - one.y) * i / 20
+        let other_y = two.y + (two.to_y - two.y) * i / 20
+        if share(y, one.height, other_y, two.height) { return true }
+    }
+    false
+}
+
+/// Looks whether anything went through something that it should have hit. Only what is still there after
+/// the step counts. It knows nothing about the parts that a step is played in.
+priv fn check_sweep(before: Game, after: Game) {
+    if !(before.phase is .Playing) || !(after.phase is .Playing) { return }
+    for slot in 0..MOST_ANTIBODIES {
+        let (one, two) = (before.antibodies[slot], after.antibodies[slot])
+        if !one.is_there || !two.is_there { continue }
+        let way = Way { x: one.x, y: one.y, to_x: two.x, to_y: two.y, width: ANTIBODY_WIDTH, height: ANTIBODY_HEIGHT }
+        for place in 0..PLACE_COUNT {
+            if before.germs[place] == FREE || after.germs[place] == FREE { continue }
+            let ((x, y), (to_x, to_y)) = (before.germ_corner(place), after.germ_corner(place))
+            assert !have_met(way, Way { x, y, to_x, to_y, width: GERM_WIDTH, height: GERM_HEIGHT })
+        }
+    }
+    let half = DROP_WIDTH * PIXEL / 2
+    let y = DROP_TOP * PIXEL
+    let drop = Way { x: before.drop - half, y, to_x: after.drop - half, to_y: y, width: DROP_WIDTH, height: DROP_HEIGHT }
+    for slot in 0..MOST_SHOTS {
+        let (one, two) = (before.shots[slot], after.shots[slot])
+        if one.kind == FREE || two.kind == FREE { continue }
+        let way = Way { x: one.x, y: one.y, to_x: two.x, to_y: two.y, width: SHOT_WIDTH, height: SHOT_HEIGHT }
+        for cell in 0..RED_COUNT {
+            let (x, y) = red_corner(cell)
+            assert after.red_cells[cell] == 0 || !have_met(way, Way { x, y, to_x: x, to_y: y, width: RED_WIDTH, height: RED_HEIGHT })
+        }
+        assert after.safe > 0 || !have_met(way, drop)
+    }
+}
+
+/// What must be true after every step, whatever happens.
+priv fn check_places(game: Game) {
+    assert game.drop >= (LEFT + DROP_MARGIN) * PIXEL && game.drop <= (RIGHT - DROP_MARGIN) * PIXEL
+    let count: i32 = 0
+    for place in 0..PLACE_COUNT {
+        if game.germs[place] == FREE { continue }
+        count += 1
+        let (x, y) = game.germ_corner(place)
+        assert x >= LEFT * PIXEL && x + GERM_WIDTH * PIXEL <= RIGHT * PIXEL && y >= SWARM_TOP * PIXEL
+    }
+    assert count == game.count
+    if game.swelling is .Some(swelling) { assert game.germs[swelling.place] != FREE && swelling.time < SWELL_STEPS }
+}
+
+priv fn copy_of(game: Game) -> Game { game.clone() }
+
+/// Plays one game next to the slow model and gives the game as it was in the end.
+priv fn play_beside_model(player: Player, seed: u64, max_steps: u64) -> kit.Round<Game> {
+    let random = std.rand.seeded(seed)
+    let round: kit.Round<Game> = kit.start_round(seed.to_u32())
+    let model = new_model(seed.to_u32())
+    // The page lets only one button go down in a step, so every player goes through it too.
+    let buttons = kit.Buttons.new()
+    let input: (u8, i8) = (0, 0)
+    let held: u8 = 0
+    for step in 0..max_steps {
+        input = play(player, round.game(), input, step, mut random)
+        buttons.set(.Keyboard, input.0)
+        let down = buttons.take_step() & kit.GAME_BUTTONS
+        let before = copy_of(round.game())
+        round.step(down, input.1)
+        advance_model(mut model, down, down & ~held, input.1.to_i32())
+        held = down
+        check_model(model, round.game(), round.stage())
+        check_model_things(model, round.game())
+        check_places(round.game())
+        check_sweep(before, round.game())
+        if round.stage().is_over() { break }
+    }
+    round
+}
+
+test "wild players: every step is what the slow rules say" (seed: u64) {
+    let waves: u32 = 0
+    for i in 0..4 {
+        let round = play_beside_model(.Wild, seed * 100_000 + i, 40_000)
+        assert round.stage().is_over()
+        waves += round.game().wave
+    }
+    assert waves > 0
+}
+
+test "clumsy players: every step is what the slow rules say" (seed: u64) {
+    let round = play_beside_model(.Clumsy, seed, 8_000)
+    assert round.game().wave > 0
+}
+
+test "a careful robot gets past the last wave" {
+    let round = play_beside_model(.Careful, 1, 14_000)
+    assert round.game().wave > WAVE_COUNT.to_u32()
+}
+
+test "who does nothing loses in the end, but not in the first half minute" (seed: u64) {
+    let round = play_beside_model(.Asleep, seed, 40_000)
+    assert round.stage().is_over()
+    let other: kit.Round<Game> = kit.start_round(seed.to_u32())
+    for _ in 0..1800 { other.step(0) }
+    assert other.game().spares == FIRST_SPARES
+}
+
+// ---- One rule at a time ----
+
+priv fn step(mut game: Game, mut stage: kit.Stage, pressed: u8 = 0) {
+    game.advance(kit.Input { held: pressed, pressed }, mut stage)
+}
+
+priv fn drag(mut game: Game, mut stage: kit.Stage, way: i32) {
+    game.advance(kit.Input { held: 0, pressed: 0, drag: way.to_i8() }, mut stage)
+}
+
+/// A game in the middle of a wave with only these germs, in which nothing happens by itself for a long
+/// time.
+priv fn game_with(germs: Vec<(u64, u8)>) -> (Game, kit.Stage) {
+    let game = new_game(1)
+    game.phase = .Playing
+    game.germs = [FREE; 48]
+    for (place, kind) in germs { game.germs[place] = kind }
+    game.count = germs.len().to_i32()
+    game.first_count = game.count
+    game.shot_wait = 1_000_000
+    game.divide_wait = 1_000_000
+    game.reload = 1_000_000
+    (game, kit.Stage.new(1))
+}
+
+/// An antibody right below a germ.
+priv fn antibody_below(game: Game, place: u64) -> Antibody {
+    let (x, y) = game.germ_corner(place)
+    Antibody { is_there: true, x: x + 4 * PIXEL, y: y + 10 * PIXEL }
+}
+
+test "every wave has germs, room to divide, and is harder than the one before" {
+    for wave in 0..WAVE_COUNT {
+        let count: u64 = 0
+        for kind in WAVES[wave] { if kind != FREE { count += 1 } }
+        assert count >= 14 && count <= 42
+    }
+    // In the first one there's only the simplest germ.
+    for kind in WAVES[0] { assert kind == FREE || kind == ROUND }
+    for wave in 1u32..40 {
+        let (one, two) = (hardness(wave - 1), hardness(wave))
+        assert two.speed >= one.speed && two.rush >= one.rush && two.descent >= one.descent
+        assert two.most_shots >= one.most_shots && two.shot_wait <= one.shot_wait && two.shot_speed >= one.shot_speed
+        assert two.divide_wait <= one.divide_wait && two.divisions >= one.divisions
+        assert wave > 15 || (two.speed > one.speed && two.shot_wait < one.shot_wait)
+    }
+    let last = hardness(std.u32.MAX)
+    assert last.most_shots <= MOST_SHOTS && last.shot_wait >= 20 && last.divide_wait > SWELL_STEPS
+    // Nothing ever moves more than a pixel in a part of a step.
+    for speed in SHOT_SPEEDS { assert speed * last.shot_speed / 32 <= PARTS * PIXEL }
+    assert ANTIBODY_SPEED <= PARTS * PIXEL && DROP_SPEED <= PARTS * PIXEL
+}
+
+test "a hit takes the germ, gives its points, and brings the next antibody sooner" {
+    for (kind, points) in [(ROUND, 10u32), (ROD, 20), (SPIRAL, 30)] {
+        let (game, stage) = game_with([(27, kind), (0, ROUND)])
+        game.antibodies[0] = antibody_below(game, 27)
+        for _ in 0..3 { step(mut game, mut stage) }
+        assert game.germs[27] == FREE && game.count == 1 && !game.antibodies[0].is_there
+        assert stage.score == points && game.reload <= RELOAD_AFTER_HIT
+    }
+}
+
+test "antibodies come one after the other, and never more than four" {
+    let (game, stage) = game_with([(0, ROUND)])
+    game.reload = RELOAD
+    let thrown: Vec<u32> = []
+    for i in 1u32..=120 {
+        let before = game.reload
+        step(mut game, mut stage)
+        if game.reload > before { thrown.push(i) }
+    }
+    assert thrown == [38, 76, 114]
+    // With all of them in the air, the next one waits.
+    for i in 0u64..4 { game.antibodies[i] = Antibody { is_there: true, x: 100 * PIXEL, y: 160 * PIXEL } }
+    game.reload = 1
+    for _ in 0..5 { step(mut game, mut stage) }
+    assert game.reload == 0
+}
+
+test "a germ that swells divides into a free place beside it, and both are of its kind" (seed: u64) {
+    // Only one place beside it is free.
+    for free in [18u64, 20, 11, 27] {
+        let germs: Vec<(u64, u8)> = [(19, SPIRAL)]
+        for beside in [18u64, 20, 11, 27] { if beside != free { germs.push((beside, ROUND)) } }
+        let (game, stage) = game_with(germs)
+        game.random = std.rand.seeded(seed)
+        game.divisions = 2
+        game.swelling = .Some(Swelling { place: 19, time: 0 })
+        for _ in 0..SWELL_STEPS - 1 { step(mut game, mut stage) }
+        assert game.germs[free] == FREE && game.count == 4 && game.swelling.is_some()
+        step(mut game, mut stage)
+        assert game.germs[free] == SPIRAL && game.germs[19] == SPIRAL && game.count == 5
+        assert game.swelling.is_none() && game.divisions == 1
+    }
+}
+
+test "without a free place a swollen germ stays alone, and can try again later" {
+    let (game, stage) = game_with([(0, ROD), (1, ROUND), (8, ROUND)])
+    game.divisions = 2
+    game.swelling = .Some(Swelling { place: 0, time: 0 })
+    for _ in 0..SWELL_STEPS { step(mut game, mut stage) }
+    assert game.count == 3 && game.swelling.is_none() && game.divisions == 2
+}
+
+test "a germ never divides through the wall" {
+    // The swarm hangs at the left wall by its second column, so the first one is outside.
+    let (game, stage) = game_with([(1, ROUND), (9, ROUND), (2, ROUND)])
+    game.swarm_x = (LEFT - PLACE_WIDTH) * PIXEL
+    for beside in free_beside(game, 9) {
+        if beside is .Some(place) { assert place == 10 || place == 17 }
+    }
+    let ways: u64 = 0
+    for beside in free_beside(game, 1) { if beside.is_some() { ways += 1 } }
+    assert ways == 0 && stage.score == 0
+}
+
+test "a swollen germ is worth three times as much, and doesn't divide any more" {
+    let (game, stage) = game_with([(27, ROD), (0, ROUND)])
+    game.divisions = 1
+    game.swelling = .Some(Swelling { place: 27, time: SWELL_STEPS - 20 })
+    game.antibodies[0] = antibody_below(game, 27)
+    for _ in 0..30 { step(mut game, mut stage) }
+    assert stage.score == 60 && game.count == 1 && game.swelling.is_none() && game.divisions == 1
+    // Hitting another one doesn't stop it.
+    let (other, stage) = game_with([(27, ROD), (0, ROUND)])
+    other.divisions = 1
+    other.swelling = .Some(Swelling { place: 0, time: 0 })
+    other.antibodies[0] = antibody_below(other, 27)
+    for _ in 0..SWELL_STEPS { step(mut other, mut stage) }
+    assert stage.score == 20 && other.count == 2
+}
+
+test "a wave divides only so often" {
+    let (game, stage) = game_with([(27, ROUND), (30, ROUND)])
+    game.divisions = 3
+    game.divide_wait = 1
+    // Nobody shoots at them.
+    for _ in 0..6000 {
+        step(mut game, mut stage)
+        if !(game.phase is .Playing) { break }
+        if game.divide_wait > 5 && game.swelling.is_none() { game.divide_wait = 5 }
+    }
+    assert game.count == 5 && game.divisions == 0
+}
+
+test "the swarm turns at the walls, comes lower each time, and gets faster as it shrinks" {
+    let (game, stage) = game_with([(2, ROUND), (5, ROUND)])
+    let tops: Vec<i32> = []
+    let was_right = game.is_right
+    for _ in 0..4000 {
+        step(mut game, mut stage)
+        check_places(game)
+        if game.is_right == was_right { continue }
+        was_right = game.is_right
+        // It touches the wall with its outermost germ.
+        let edge = if was_right { game.germ_corner(2).0 - PIXEL } else { game.germ_corner(5).0 + (GERM_WIDTH + 1) * PIXEL }
+        assert (edge - (if was_right { LEFT } else { RIGHT }) * PIXEL).abs() < PIXEL
+        tops.push(game.swarm_y + game.sinking)
+    }
+    assert tops.len() >= 4
+    for i in 1..tops.len() { assert tops[i] - tops[i - 1] == hardness(0).descent * PIXEL }
+    // One germ less makes it faster.
+    let (one, stage) = game_with([(2, ROUND), (5, ROUND)])
+    let from = one.swarm_x
+    step(mut one, mut stage)
+    let slow = one.swarm_x - from
+    one.germs[5] = FREE
+    one.count = 1
+    step(mut one, mut stage)
+    assert one.swarm_x - from - slow == slow + hardness(0).rush
+}
+
+test "a red cell stops two shots, and antibodies fly through" {
+    let (game, stage) = game_with([(0, ROUND)])
+    let (x, _) = red_corner(0)
+    for life in [1u8, 0] {
+        game.shots[0] = Shot { kind: ROUND, x: x + PIXEL, y: (RAFT_TOP - 7) * PIXEL, age: 0 }
+        for _ in 0..12 { step(mut game, mut stage) }
+        assert game.shots[0].kind == FREE && game.red_cells[0] == life && game.red_cells[4] == RED_LIFE
+    }
+    // Then the cell below takes the next one.
+    game.shots[0] = Shot { kind: ROUND, x: x + PIXEL, y: (RAFT_TOP - 7) * PIXEL, age: 0 }
+    for _ in 0..12 { step(mut game, mut stage) }
+    assert game.shots[0].kind == FREE && game.red_cells[4] == 1
+    let before = game.red_cells
+    game.antibodies[0] = Antibody { is_there: true, x: x + 8 * PIXEL, y: 165 * PIXEL }
+    for _ in 0..12 { step(mut game, mut stage) }
+    assert game.antibodies[0].is_there && game.antibodies[0].y < RAFT_TOP * PIXEL && game.red_cells == before
+}
+
+test "red cells grow back by one shot after each wave" {
+    let (game, stage) = game_with([(0, ROUND)])
+    game.red_cells[3] = 0
+    game.red_cells[7] = 1
+    game.phase = .Cleared
+    game.time = CLEARED_STEPS - 1
+    step(mut game, mut stage)
+    assert game.wave == 1 && game.red_cells[3] == 1 && game.red_cells[7] == 2 && game.red_cells[0] == RED_LIFE
+}
+
+test "germs that come down eat the rafts, and at the bottom they cost a drop and are washed back" {
+    let (game, stage) = game_with([(40, ROUND), (0, ROUND)])
+    game.swarm_x = 18 * PIXEL
+    game.swarm_y = (RAFT_TOP - 6 * PLACE_HEIGHT) * PIXEL
+    game.sinking = 200 * PIXEL
+    for _ in 0..200 {
+        step(mut game, mut stage)
+        if game.phase is .Hurt { break }
+    }
+    assert game.phase is .Hurt && game.spares == FIRST_SPARES - 1
+    assert game.red_cells[0] == 0 && game.red_cells[4] == 0 && game.red_cells[16] == RED_LIFE
+    let bottom = (game.swarm_y + 6 * PLACE_HEIGHT * PIXEL) / PIXEL
+    assert bottom < DROP_TOP - WASHED_BACK + 6 && game.sinking == 0 && game.count == 2
+}
+
+test "a shot that hits costs a drop, and the next drop is safe for a while" {
+    let (game, stage) = game_with([(0, ROUND)])
+    let above = Shot { kind: ROD, x: game.drop - 2 * PIXEL, y: (DROP_TOP - 8) * PIXEL, age: 0 }
+    game.shots[2] = above
+    for _ in 0..8 { step(mut game, mut stage) }
+    assert game.phase is .Hurt && game.spares == FIRST_SPARES - 1 && game.shots[2].kind == FREE
+    for _ in 0..HURT_STEPS { step(mut game, mut stage) }
+    assert game.phase is .Playing && game.safe > 0
+    game.shots[2] = above
+    for _ in 0..20 { step(mut game, mut stage) }
+    assert game.phase is .Playing && game.spares == FIRST_SPARES - 1
+    while game.safe > 0 { step(mut game, mut stage) }
+    // The last two drops, and then it's over.
+    for _ in 0..2 {
+        game.safe = 0
+        game.phase = .Playing
+        game.shots[2] = above
+        for _ in 0..8 { step(mut game, mut stage) }
+    }
+    assert game.phase is .Ending && !stage.is_over()
+    for _ in 0..ENDING_STEPS { step(mut game, mut stage) }
+    assert stage.outcome() is .Lost
+}
+
+test "the shot of a spiral sways to both sides, and the others fall straight" {
+    let (game, stage) = game_with([(0, ROUND)])
+    game.safe = 100_000
+    for i in 0u64..3 { game.shots[i] = Shot { kind: (i + 1).to_u8(), x: 90 * PIXEL, y: 30 * PIXEL, age: 0 } }
+    let (least, most) = (game.shots[2].x, game.shots[2].x)
+    for _ in 0..64 {
+        step(mut game, mut stage)
+        assert game.shots[0].kind == FREE || game.shots[0].x == 90 * PIXEL
+        assert game.shots[1].kind == FREE || game.shots[1].x == 90 * PIXEL
+        least = std.num.min(least, game.shots[2].x)
+        most = std.num.max(most, game.shots[2].x)
+    }
+    // Eight pixels to each side, and back where it began.
+    assert least == 82 * PIXEL && most == 98 * PIXEL && game.shots[2].x == 90 * PIXEL
+}
+
+test "the drop follows the finger, but not faster than five pixels in a step" {
+    let (game, stage) = game_with([(0, ROUND)])
+    drag(mut game, mut stage, 30)
+    assert game.drop == (72 + 5) * PIXEL
+    for _ in 0..5 { step(mut game, mut stage) }
+    assert game.drop == (72 + 30) * PIXEL
+    drag(mut game, mut stage, 3)
+    assert game.drop == (72 + 33) * PIXEL
+    // Dragging into the wall doesn't have to be taken back.
+    for _ in 0..20 { drag(mut game, mut stage, 63) }
+    assert game.drop == (RIGHT - DROP_MARGIN) * PIXEL
+    drag(mut game, mut stage, -2)
+    assert game.drop == (RIGHT - DROP_MARGIN - 2) * PIXEL
+    step(mut game, mut stage, kit.LEFT)
+    assert game.drop == (RIGHT - DROP_MARGIN - 2) * PIXEL - kit.FIRST_PUSH
+}
+
+test "every second wave brings a drop, up to three, and cleared waves give points for the rafts" {
+    let (game, stage) = game_with([(27, ROUND)])
+    game.red_cells[0] = 0
+    game.antibodies[0] = antibody_below(game, 27)
+    for _ in 0..3 { step(mut game, mut stage) }
+    assert game.phase is .Cleared && stage.score == 10 + WAVE_POINTS + 23 * 2 * RED_POINTS
+    let spares: Vec<u32> = []
+    for _ in 0..5 {
+        game.phase = .Cleared
+        game.time = CLEARED_STEPS - 1
+        step(mut game, mut stage)
+        spares.push(game.spares)
+    }
+    assert spares == [2, 3, 3, 3, 3]
+}
+
+test "in the first wave nothing is shot for eight seconds, and nothing divides for ten" (seed: u64) {
+    let game = new_game(seed.to_u32())
+    let stage = kit.Stage.new(1)
+    let (first_shot, first_swell) = (0u32, 0u32)
+    for i in 1u32..1000 {
+        // It never throws anything, so the germs all live.
+        game.reload = 1_000_000
+        step(mut game, mut stage)
+        if first_shot == 0 && game.shots[0].kind != FREE { first_shot = i }
+        if first_swell == 0 && game.swelling.is_some() { first_swell = i }
+    }
+    assert first_shot == COMING_STEPS + QUIET_SHOTS && first_swell == COMING_STEPS + QUIET_DIVISIONS
+}
+
+test "nothing gets through anything when everything is as fast as it can be" (seed: u64) {
+    let random = std.rand.seeded(seed)
+    let hits: u32 = 0
+    for i in 0u32..12 {
+        let game = new_game(i)
+        let stage = kit.Stage.new(1)
+        game.wave = 15 + i % 10
+        start_wave(mut game)
+        game.phase = .Playing
+        // Then the swarm goes a whole pixel in each step.
+        game.first_count = 1000
+        for _ in 0..300 {
+            if !(game.phase is .Playing) { break }
+            game.shot_wait = 0
+            game.reload = 0
+            game.sinking = std.num.max(game.sinking, SINKING)
+            let before = game.clone()
+            drag(mut game, mut stage, random.below(127).to_i32() - 63)
+            check_sweep(before, game)
+            check_places(game)
+            if game.count < before.count { hits += 1 }
+        }
+    }
+    assert hits > 30
+}

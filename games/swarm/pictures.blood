@@ -1,0 +1,107 @@
+/// Every picture in Swarm, as text. The letters are the colors in `kit/colors.blood`.
+namespace swarm
+
+/// The color of each kind of germ, for what flies off when it's hit.
+priv const GERM_COLORS: [u8; 4] = [kit.INK, kit.GREEN, kit.BLUE, kit.GOLD]
+
+/// The germs have three shapes that can't be mixed up, whatever their colors look like.
+priv const GERMS: [kit.Picture; 3] = [ROUND_GERM, ROD_GERM, SPIRAL_GERM]
+
+priv const ROUND_GERM: kit.Picture = kit.picture("""
+    ...ggggg...
+    ..ggggggg..
+    .gwwgggwwg.
+    .gwkgggkwg.
+    .ggggggggg.
+    .gggkkkggb.
+    ..gggggbb..
+    ...bbbbb...
+    """)
+priv const ROD_GERM: kit.Picture = kit.picture("""
+    ...........
+    .bbbbbbbbb.
+    bbbbbbbbbbb
+    bwwbbbwwbbb
+    bwkbbbwkbbb
+    bbbbkkbbbbb
+    .bbbbbbbbb.
+    ...........
+    """)
+priv const SPIRAL_GERM: kit.Picture = kit.picture("""
+    ..yyy......
+    .yyyyy...yy
+    ywkykyy..yy
+    yyyyyyyyyyy
+    pp..yyyyyyp
+    pp...yyyyp.
+    ......ppp..
+    ...........
+    """)
+
+/// What each kind of germ shoots.
+priv const SHOTS: [kit.Picture; 3] = [ROUND_SHOT, ROD_SHOT, SPIRAL_SHOT]
+
+priv const ROUND_SHOT: kit.Picture = kit.picture("""
+    .gg.
+    gwgg
+    gggg
+    gggg
+    .gg.
+    """)
+priv const ROD_SHOT: kit.Picture = kit.picture("""
+    ..bb
+    .bb.
+    bwwb
+    .bb.
+    bb..
+    """)
+priv const SPIRAL_SHOT: kit.Picture = kit.picture("""
+    .yy.
+    yy.y
+    y.wy
+    y..y
+    .yy.
+    """)
+
+/// It has the shape of a real one: a Y that grabs with its two arms.
+priv const ANTIBODY: kit.Picture = kit.picture("""
+    w...w
+    w...w
+    .w.w.
+    ..w..
+    ..w..
+    ..p..
+    """)
+
+/// A red cell, whole and after one shot.
+priv const RED_CELL: kit.Picture = kit.picture("""
+    .rrrr.
+    romrrr
+    rrmmrr
+    rrrrrm
+    .rrmm.
+    """)
+priv const HURT_CELL: kit.Picture = kit.picture("""
+    .m..r.
+    rrm..r
+    .rmmr.
+    r..rrm
+    .rm.m.
+    """)
+
+/// The hero, without its eyes and its mouth.
+priv const HERO: kit.Picture = kit.picture("""
+    .....r.....
+    .....r.....
+    ....rrr....
+    ....rrr....
+    ...rorrr...
+    ..rrorrrr..
+    ..rorrrrr..
+    .rrorrrrrr.
+    .rorrrrrrr.
+    .rrrrrrrrm.
+    .rrrrrrrrm.
+    ..rrrrrrm..
+    ...mrrmm...
+    """)

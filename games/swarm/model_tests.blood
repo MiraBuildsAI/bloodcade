@@ -1,0 +1,456 @@
+/// The rules of Swarm once more, written to be obvious instead of fast, to compare the real game with
+/// after every step. It keeps lists of things instead of a grid, and shares nothing with `rules.blood`
+/// but the waves, the numbers of the buttons, and how random numbers are drawn.
+///
+/// All places are in 256ths of a pixel.
+namespace swarm
+
+@derive(Copy, Eq, Show)
+priv struct Germ { kind: u8, column: i32, row: i32 }
+
+@derive(Copy, Eq, Show)
+priv struct Flying { slot: u64, kind: u8, x: i32, y: i32, age: i32 }
+
+@derive(Copy, Eq, Show)
+priv enum Now { Coming, Playing, Hurt, Cleared, Ending, Over }
+
+priv struct Model {
+    random: std.rand.Rng
+    now: Now
+    since: i32
+    wave: i32
+    spares: i32
+    safe: i32
+    score: i32
+    /// Row by row from the top, and from the left in each row.
+    germs: Vec<Germ>
+    at_first: i32
+    x: i32
+    y: i32
+    goes_right: bool
+    lower_by: i32
+    /// The germ that swells, and for how long it has.
+    swollen: Option<(i32, i32)>
+    swollen_for: i32
+    until_division: i32
+    divisions: i32
+    shots: Vec<Flying>
+    until_shot: i32
+    antibodies: Vec<Flying>
+    until_antibody: i32
+    /// How many shots each red cell can still take.
+    red_cells: Vec<i32>
+    drop: i32
+    wish: i32
+    push: i32
+}
+
+priv fn new_model(seed: u32) -> Model {
+    let model = Model {
+        random: std.rand.seeded(seed.to_u64())
+        now: .Coming
+        since: 0
+        wave: 1
+        spares: 2
+        safe: 0
+        score: 0
+        germs: []
+        at_first: 0
+        x: 0
+        y: 0
+        goes_right: true
+        lower_by: 0
+        swollen: .None
+        swollen_for: 0
+        until_division: 0
+        divisions: 0
+        shots: []
+        until_shot: 0
+        antibodies: []
+        until_antibody: 0
+        red_cells: Vec.filled(24, 2)
+        drop: 72 * 256
+        wish: 72 * 256
+        push: 0
+    }
+    model.begin_wave()
+    model
+}
+
+/// How hard it is: 0 in the first wave, and 15 from the sixteenth on.
+priv fn Model.hard(model: Model) -> i32 { std.num.min(model.wave - 1, 15) }
+
+priv fn Model.turn(mut model: Model, now: Now) {
+    model.now = now
+    model.since = 0
+}
+
+priv fn Model.begin_wave(mut model: Model) {
+    model.germs = []
+    let places = WAVES[(model.wave - 1).to_u64() % 10]
+    for row in 0i32..6 {
+        for column in 0i32..8 {
+            let kind = places[(row * 8 + column).to_u64()]
+            if kind != 0 { model.germs.push(Germ { kind, column, row }) }
+        }
+    }
+    model.at_first = model.germs.len().to_i32()
+    model.x = 20 * 256
+    model.y = 28 * 256
+    model.goes_right = model.wave % 2 == 1
+    model.lower_by = 0
+    model.swollen = .None
+    model.divisions = 3 + model.hard()
+    model.until_division = if model.wave == 1 { 600 } else { 420 - 20 * model.hard() }
+    model.until_shot = if model.wave == 1 { 480 } else { 100 - 5 * model.hard() }
+    model.empty_air()
+    model.turn(.Coming)
+}
+
+priv fn Model.empty_air(mut model: Model) {
+    model.shots = []
+    model.antibodies = []
+    model.until_antibody = 38
+}
+
+/// Where a germ is: its left and its top edge.
+priv fn Model.corner(model: Model, germ: Germ) -> (i32, i32) {
+    (model.x + (13 * germ.column + 1) * 256, model.y + (11 * germ.row + 1) * 256)
+}
+
+priv fn raft_cell(number: i32) -> (i32, i32) {
+    let raft = number / 8
+    let row = number % 8 / 4
+    let column = number % 4
+    ((18 + 42 * raft + 6 * column) * 256, (148 + 5 * row) * 256)
+}
+
+/// Whether two ranges share something. The sizes are in pixels.
+priv fn ranges_meet(a: i32, a_size: i32, b: i32, b_size: i32) -> bool { a < b + b_size * 256 && b < a + a_size * 256 }
+
+priv fn advance_model(mut model: Model, held: u8, pressed: u8, drag: i32) {
+    model.since += 1
+    let is_left = held & kit.LEFT != 0
+    let is_right = held & kit.RIGHT != 0
+    if is_left == is_right || pressed & (kit.LEFT | kit.RIGHT) != 0 { model.push = 0 }
+    if is_left != is_right {
+        model.push = if model.push == 0 { 320 } else { std.num.min(model.push + 64, 1152) }
+        model.wish += if is_left { 0 - model.push } else { model.push }
+    }
+    model.wish = std.num.clamp(model.wish + drag * 256, 13 * 256, 131 * 256)
+    // It never moves more than five pixels in a step.
+    let way = std.num.clamp(model.wish - model.drop, -1280, 1280)
+    match model.now {
+        .Playing => model.play(way)
+        .Over => {}
+        .Coming => {
+            model.drop += way
+            if model.since == 90 { model.turn(.Playing) }
+        }
+        .Hurt => {
+            model.drop += way
+            if model.since == 80 {
+                model.safe = 120
+                model.turn(.Playing)
+            }
+        }
+        .Cleared => {
+            model.drop += way
+            if model.since == 100 {
+                model.wave += 1
+                if model.wave % 2 == 1 { model.spares = std.num.min(model.spares + 1, 3) }
+                for life in mut model.red_cells { life = std.num.min(life + 1, 2) }
+                model.begin_wave()
+            }
+        }
+        .Ending => {
+            model.drop += way
+            if model.since == 100 { model.turn(.Over) }
+        }
+    }
+}
+
+priv fn Model.play(mut model: Model, way: i32) {
+    model.safe = std.num.max(model.safe - 1, 0)
+    model.divide()
+    model.throw()
+    model.shoot()
+    let hard = model.hard()
+    let gone = model.at_first - model.germs.len().to_i32()
+    let speed = std.num.clamp(24 + 3 * hard + gone * (2 + hard / 4), 0, 256)
+    let lower = std.num.min(model.lower_by, 96)
+    model.lower_by -= lower
+    let from_drop = model.drop
+    let from_y = model.y
+    let from_antibodies = model.antibodies.clone()
+    let from_shots = model.shots.clone()
+    for part in 1i32..=5 {
+        // After each part everything is so many fifths of its way further.
+        model.drop = from_drop + way * part / 5
+        model.y = from_y + lower * part / 5
+        model.move_sideways(speed * part / 5 - speed * (part - 1) / 5)
+        for start in from_antibodies { model.move_antibody(start, part) }
+        if model.germs.is_empty() {
+            model.win_wave()
+            return
+        }
+        model.eat_red_cells()
+        let is_hit = false
+        for start in from_shots { if !is_hit && model.move_shot(start, part) { is_hit = true } }
+        if is_hit || model.is_down() {
+            model.lose()
+            return
+        }
+    }
+    for shot in mut model.shots { shot.age += 1 }
+}
+
+/// The swarm turns when its outermost germ is at a wall.
+priv fn Model.move_sideways(mut model: Model, way: i32) {
+    let first: i32 = 7
+    let last: i32 = 0
+    for germ in model.germs {
+        first = std.num.min(first, germ.column)
+        last = std.num.max(last, germ.column)
+    }
+    model.x += if model.goes_right { way } else { 0 - way }
+    let left_end = model.x + first * 13 * 256
+    let right_end = model.x + (last + 1) * 13 * 256
+    if (model.goes_right && right_end >= 138 * 256) || (!model.goes_right && left_end <= 6 * 256) {
+        if right_end > 138 * 256 { model.x -= right_end - 138 * 256 }
+        if left_end < 6 * 256 { model.x += 6 * 256 - left_end }
+        model.goes_right = !model.goes_right
+        model.lower_by += (5 + std.num.min(model.hard() / 4, 3)) * 256
+    }
+}
+
+/// The germs beside this one that would have room, as places: left, right, above and below.
+priv fn Model.room_beside(model: Model, germ: Germ) -> Vec<(i32, i32)> {
+    let room: Vec<(i32, i32)> = []
+    for (column, row) in [(germ.column - 1, germ.row), (germ.column + 1, germ.row), (germ.column, germ.row - 1), (germ.column, germ.row + 1)] {
+        if column < 0 || column > 7 || row < 0 || row > 5 { continue }
+        let left = model.x + column * 13 * 256
+        if left < 6 * 256 || left + 13 * 256 > 138 * 256 { continue }
+        let is_taken = false
+        for other in model.germs { if other.column == column && other.row == row { is_taken = true } }
+        if !is_taken { room.push((column, row)) }
+    }
+    room
+}
+
+priv fn Model.divide(mut model: Model) {
+    if model.swollen is .Some(place) {
+        model.swollen_for += 1
+        if model.swollen_for < 110 { return }
+        model.swollen = .None
+        for germ in model.germs.clone() {
+            if germ.column != place.0 || germ.row != place.1 { continue }
+            let room = model.room_beside(germ)
+            if room.is_empty() { return }
+            let chosen = room[model.random.below(room.len())]
+            model.add_germ(Germ { kind: germ.kind, column: chosen.0, row: chosen.1 })
+            model.divisions -= 1
+        }
+        return
+    }
+    if model.divisions == 0 { return }
+    model.until_division -= 1
+    if model.until_division > 0 { return }
+    model.until_division = 420 - 20 * model.hard()
+    let ready: Vec<Germ> = [germ for germ in model.germs if !model.room_beside(germ).is_empty()]
+    if ready.is_empty() { return }
+    let chosen = ready[model.random.below(ready.len())]
+    model.swollen = .Some((chosen.column, chosen.row))
+    model.swollen_for = 0
+}
+
+/// Keeps the list in order, row by row.
+priv fn Model.add_germ(mut model: Model, new: Germ) {
+    let germs: Vec<Germ> = []
+    let is_in = false
+    for germ in model.germs {
+        if !is_in && (germ.row > new.row || (germ.row == new.row && germ.column > new.column)) {
+            germs.push(new)
+            is_in = true
+        }
+        germs.push(germ)
+    }
+    if !is_in { germs.push(new) }
+    model.germs = germs
+}
+
+priv fn free_slot(list: Vec<Flying>, most: u64) -> Option<u64> {
+    for slot in 0..most {
+        let is_taken = false
+        for one in list { if one.slot == slot { is_taken = true } }
+        if !is_taken { return .Some(slot) }
+    }
+    .None
+}
+
+priv fn without(list: Vec<Flying>, slot: u64) -> Vec<Flying> { [one for one in list if one.slot != slot] }
+
+priv fn Model.throw(mut model: Model) {
+    model.until_antibody = std.num.max(model.until_antibody - 1, 0)
+    if model.until_antibody > 0 { return }
+    let .Some(slot) = free_slot(model.antibodies, 4) else { return }
+    // Three pixels wide, right above the middle of the drop.
+    model.antibodies.push(Flying { slot, kind: 0, x: model.drop - 384, y: 165 * 256, age: 0 })
+    model.until_antibody = 38
+}
+
+priv fn Model.shoot(mut model: Model) {
+    model.until_shot = std.num.max(model.until_shot - 1, 0)
+    if model.until_shot > 0 { return }
+    let hard = model.hard()
+    let .Some(slot) = free_slot(model.shots, std.num.min(1 + hard / 2, 6).to_u64()) else { return }
+    // The lowest germ of each column, from the left.
+    let lowest: Vec<Germ> = []
+    for column in 0i32..8 {
+        let found: Option<Germ> = .None
+        for germ in model.germs { if germ.column == column { found = .Some(germ) } }
+        if found is .Some(germ) { lowest.push(germ) }
+    }
+    let chosen = lowest[0]
+    if model.random.below(2) == 0 {
+        for germ in lowest {
+            let away = (model.corner(germ).0 + 1408 - model.drop).abs()
+            if away < (model.corner(chosen).0 + 1408 - model.drop).abs() { chosen = germ }
+        }
+    } else {
+        chosen = lowest[model.random.below(lowest.len())]
+    }
+    let (x, y) = model.corner(chosen)
+    // In the middle of its lower edge.
+    model.shots.push(Flying { slot, kind: chosen.kind, x: x + 896, y: y + 6 * 256, age: 0 })
+    let wait = 100 - 5 * hard
+    model.until_shot = wait / 2 + model.random.below(wait.to_u64()).to_i32()
+}
+
+/// Moves an antibody from where it was at the start of the step, unless it has hit something.
+priv fn Model.move_antibody(mut model: Model, start: Flying, part: i32) {
+    let at: Option<u64> = .None
+    for i in 0..model.antibodies.len() { if model.antibodies[i].slot == start.slot { at = .Some(i) } }
+    let .Some(i) = at else { return }
+    let y = start.y - 800 * part / 5
+    model.antibodies[i].y = y
+    if y < 18 * 256 {
+        model.antibodies = without(model.antibodies, start.slot)
+        return
+    }
+    let hit: Option<Germ> = .None
+    for germ in model.germs {
+        let (germ_x, germ_y) = model.corner(germ)
+        if !ranges_meet(start.x, 3, germ_x, 11) || !ranges_meet(y, 6, germ_y, 8) { continue }
+        // The lowest counts, and of two in a row the left one.
+        if hit is .Some(other) && other.row == germ.row { continue }
+        hit = .Some(germ)
+    }
+    let .Some(germ) = hit else { return }
+    model.antibodies = without(model.antibodies, start.slot)
+    model.until_antibody = std.num.min(model.until_antibody, 18)
+    let worth: i32 = match germ.kind { 1 => 10, 2 => 20, _ => 30 }
+    if model.swollen == .Some((germ.column, germ.row)) {
+        worth *= 3
+        model.swollen = .None
+    }
+    model.score += worth
+    model.germs = [other for other in model.germs if other != germ]
+}
+
+/// Moves a shot from where it was at the start of the step. True when it hits the drop.
+priv fn Model.move_shot(mut model: Model, start: Flying, part: i32) -> bool {
+    let at: Option<u64> = .None
+    for i in 0..model.shots.len() { if model.shots[i].slot == start.slot { at = .Some(i) } }
+    let .Some(i) = at else { return false }
+    let base: i32 = match start.kind { 1 => 190, 2 => 330, _ => 160 }
+    let y = start.y + base * (32 + 2 * model.hard()) / 32 * part / 5
+    model.shots[i].y = y
+    if start.kind == 3 {
+        // Half a pixel sideways in each step: 16 steps to the right, 32 to the left, 32 to the right.
+        let is_right = start.age % 64 < 16 || start.age % 64 >= 48
+        let aside = 128 * part / 5 - 128 * (part - 1) / 5
+        model.shots[i].x = std.num.clamp(model.shots[i].x + (if is_right { aside } else { 0 - aside }), 6 * 256, 134 * 256)
+    }
+    let x = model.shots[i].x
+    if y >= 192 * 256 {
+        model.shots = without(model.shots, start.slot)
+        return false
+    }
+    for cell in 0i32..24 {
+        let (cell_x, cell_y) = raft_cell(cell)
+        if model.red_cells[cell.to_u64()] == 0 || !ranges_meet(x, 4, cell_x, 6) || !ranges_meet(y, 5, cell_y, 5) { continue }
+        model.red_cells[cell.to_u64()] -= 1
+        model.shots = without(model.shots, start.slot)
+        return false
+    }
+    model.safe == 0 && ranges_meet(x, 4, model.drop - 4 * 256, 8) && ranges_meet(y, 5, 171 * 256, 10)
+}
+
+priv fn Model.eat_red_cells(mut model: Model) {
+    // The last one in the list is the lowest. Most of the time it's far above.
+    let lowest = model.germs[model.germs.len() - 1]
+    if model.corner(lowest).1 + 8 * 256 <= 148 * 256 { return }
+    for cell in 0i32..24 {
+        let (cell_x, cell_y) = raft_cell(cell)
+        for germ in model.germs {
+            let (x, y) = model.corner(germ)
+            if ranges_meet(x, 11, cell_x, 6) && ranges_meet(y, 8, cell_y, 5) { model.red_cells[cell.to_u64()] = 0 }
+        }
+    }
+}
+
+priv fn Model.is_down(model: Model) -> bool {
+    for germ in model.germs { if model.corner(germ).1 + 8 * 256 > 171 * 256 { return true } }
+    false
+}
+
+priv fn Model.lose(mut model: Model) {
+    if model.is_down() {
+        model.y = std.num.max(model.y - 60 * 256, 28 * 256)
+        model.lower_by = 0
+    }
+    model.empty_air()
+    model.spares -= 1
+    if model.spares < 0 { model.turn(.Ending) } else { model.turn(.Hurt) }
+}
+
+priv fn Model.win_wave(mut model: Model) {
+    model.score += 50
+    for life in model.red_cells { model.score += 2 * life }
+    model.empty_air()
+    model.turn(.Cleared)
+}
+
+/// Compares what can be compared quickly.
+priv fn check_model(model: Model, game: Game, stage: kit.Stage) {
+    assert stage.score.to_i32() == model.score
+    assert game.wave.to_i32() + 1 == model.wave && std.num.max(model.spares, 0) == game.spares.to_i32()
+    assert game.drop == model.drop && game.wish == model.wish
+    assert game.swarm_x == model.x && game.swarm_y == model.y && game.sinking == model.lower_by
+    assert game.count == model.germs.len().to_i32()
+    match model.now {
+        .Coming => assert game.phase is .Coming
+        .Playing => assert game.phase is .Playing
+        .Hurt => assert game.phase is .Hurt
+        .Cleared => assert game.phase is .Cleared
+        .Ending => assert game.phase is .Ending && !stage.is_over()
+        .Over => assert stage.outcome() is .Lost
+    }
+    for i in 0..RED_COUNT { assert game.red_cells[i].to_i32() == model.red_cells[i] }
+}
+
+/// Compares every germ and everything in the air.
+priv fn check_model_things(model: Model, game: Game) {
+    let places: [u8; 48] = [0; 48]
+    for germ in model.germs { places[(germ.row * 8 + germ.column).to_u64()] = germ.kind }
+    assert places == game.germs
+    let swollen: Option<(i32, i32)> = if game.swelling is .Some(swelling) { .Some((swelling.place.to_i32() % 8, swelling.place.to_i32() / 8)) } else { .None }
+    assert swollen == model.swollen
+    let shots = [NO_SHOT; 6]
+    for shot in model.shots { shots[shot.slot] = Shot { kind: shot.kind, x: shot.x, y: shot.y, age: shot.age.to_u32() } }
+    assert shots == game.shots
+    let antibodies = [NO_ANTIBODY; 4]
+    for one in model.antibodies { antibodies[one.slot] = Antibody { is_there: true, x: one.x, y: one.y } }
+    assert antibodies == game.antibodies
+}
