@@ -81,6 +81,27 @@ test "a game runs, ends, and its replay plays back to the same end" {
     assert visit.page.text(TEXT_SCORES) == "scores1 50"
 }
 
+test "watching a replay with points adds no score, and playing does" {
+    let visit = visit()
+    assert visit.page.start(0, 4, "scores1 3")
+    visit.page.play_robot(3000)
+    for _ in 0..2000 {
+        if visit.page.mode is .Over { break }
+        wait(mut visit, 1)
+    }
+    let score = visit.page.score
+    assert score > 10 && visit.page.text(TEXT_SCORES) == "scores1 $score 3"
+    let text = visit.page.text(TEXT_REPLAY)
+    assert visit.page.watch(text, "scores1 3")
+    for _ in 0..5000 {
+        if visit.page.mode is .Over { break }
+        wait(mut visit, 1)
+    }
+    assert visit.page.mode is .Over && visit.page.score == score
+    assert visit.page.text(TEXT_SCORES) == "scores1 3"
+    assert visit.page.text(TEXT_REPLAY) == text
+}
+
 test "a held button plays a replay faster" {
     let visit = visit()
     play_short_game(mut visit, 3)
