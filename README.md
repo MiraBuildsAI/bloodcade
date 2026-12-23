@@ -43,7 +43,7 @@ This one is a short game of Vein:
 
 ## What we haven't tried
 
-We played it in Chrome 159 and Firefox 162 on Linux, with phone sizes and touch emulated in Chrome. We haven't tried a real phone, Safari or a real gamepad yet. Going by the features it uses, it should work from Chrome 103, Firefox 113 and Safari 16.4 on.
+We played it on one real phone, and in Chrome 159 and Firefox 162 on Linux, with other phone sizes emulated in Chrome. We haven't tried Safari on a Mac or a real gamepad yet. Going by the features it uses, it should work from Chrome 103, Firefox 113 and Safari 16.4 on.
 
 ## Read more
 
