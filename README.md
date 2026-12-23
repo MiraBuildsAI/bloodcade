@@ -9,19 +9,29 @@ Small classic games that happen inside a body, written in [Blood](https://github
 | <img src="docs/images/vein.gif" width="240" alt="A drop of blood with a long tail swims through a vessel and eats cells"> | <img src="docs/images/clot.gif" width="240" alt="Shapes with faces fall into a vessel, and a heartbeat makes every cell fall into the gaps"> | <img src="docs/images/platelet.gif" width="240" alt="A platelet throws two drops of blood up at rows of viruses"> |
 | Our Snake. Eat cells while they're fresh and grow, but don't hit the wall or yourself. | Falling shapes. Full rows dissolve and fill the heart. Let it beat, and every cell drops into the gaps below. | A brick breaker. Keep the drop in the vessel, knock out the viruses, and catch the helpers. |
 
-The whole page is one file of 117 KB. It needs no server, loads nothing from anywhere, and works offline. Your best scores stay in your browser.
+| Scan | Swarm |
+|:---:|:---:|
+| <img src="docs/images/scan.gif" width="240" alt="White cells eat viruses hidden in a piece of tissue, and the cells around them open in waves"> | <img src="docs/images/swarm.gif" width="240" alt="A drop of blood throws antibodies up at rows of germs, and some of the germs divide"> |
+| Hidden mines. Find the viruses by their numbers and send white cells to eat them. The numbers go down, and what reaches 0 opens in a chain. You never have to guess. | Rows of germs come closer. Dodge what they drop, hide behind the rafts, and hit a germ that swells before it's two. |
+
+The whole page is one file of 147 KB. It needs no server, loads nothing from anywhere, and works offline. Your best scores stay in your browser.
 
 <p align="center">
-  <img src="docs/images/menu.png" width="560" alt="The menu with the three games and a button to watch a replay">
+  <img src="docs/images/menu.png" width="560" alt="The menu with the five games and a button to watch a replay">
   <img src="docs/images/phone.png" width="155" alt="Clot on a phone, with a round pad and three big buttons below the picture">
 </p>
 
 ## Play
 
-| | Vein | Clot | Platelet |
-|---|---|---|---|
-| Keyboard | Arrow keys or WASD | Left, right and down move, up turns, `Space` drops, `C` lets the heart beat | Left and right move, `Space` lets the drop go |
-| Phone | Swipe anywhere, or use the pad | A pad, and buttons to turn, drop and beat | Drag anywhere, and tap to let the drop go |
+| | Keyboard | Phone |
+|---|---|---|
+| Vein | Arrow keys or WASD | Swipe anywhere, or use the pad |
+| Clot | Left, right and down move, up turns, `Space` drops, `C` lets the heart beat | A pad, and buttons to turn, drop and beat |
+| Platelet | Left and right move, `Space` lets the drop go | Drag anywhere, and tap to let the drop go |
+| Scan | Arrow keys move, `Space` opens a cell, `C` sends a white cell | Tap to open a cell, hold it to send a white cell |
+| Swarm | Left and right move, and the drop shoots by itself | Drag anywhere |
+
+With a mouse, a click in Scan opens a cell and a right click sends a white cell.
 
 `P` or `Escape` pauses, and `M` turns the sound off. A gamepad works too: the stick or the cross, and the lowest button for the main thing.
 
