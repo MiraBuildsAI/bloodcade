@@ -55,6 +55,13 @@ test "the replay of a game gives its score, with the keys and with a finger" {
     }
 }
 
+test "a robot that wants to press two buttons in the same step presses one, as a player would" {
+    // In this game the robot wants to go left and let go at once. A replay with that is refused.
+    let round = play_robot(121, 2200)
+    let .Some(replay) = round.to_replay() else { fail NotFound {} }
+    assert kit.check_replay<Game>(kit.read_replay(replay.to_str())?)? == round.stage().score
+}
+
 /// When this fails, old replays no longer work. If that is meant, raise `About.version` and put the
 /// new text and numbers here.
 test "a replay from the first version still gives the same game" {

@@ -140,10 +140,13 @@ pub fn Round.to_replay<G: Game>(round: Round<G>) -> Option<Replay> {
     round.recorder.to_replay(about.id, about.version, round.seed)
 }
 
-/// Lets the game's own robot play one step.
+/// Lets the game's own robot play one step. Like a player, it presses at most one button in a step.
 pub fn Round.step_robot<G: Game>(mut round: Round<G>, mut random: std.rand.Rng) {
     let drag = round.game.robot_drag()
-    round.step(round.game.robot(mut random), drag)
+    let wanted = round.game.robot(mut random)
+    let pressed = wanted & ~round.held
+    let first = pressed & (~pressed).wrapping_add(1)
+    round.step(round.held & wanted | first, drag)
 }
 
 // These call the parts of a game that need no round, by the game's type.
