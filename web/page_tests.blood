@@ -122,6 +122,26 @@ test "a held button plays a replay faster" {
     assert fast * 3 < slow && fast * 5 > slow
 }
 
+test "a file with a replay is named after its game and its points" {
+    let visit = visit()
+    play_short_game(mut visit, 5)
+    let text = visit.page.text(TEXT_REPLAY)
+    assert visit.page.text(TEXT_FILE_NAME) == "bloodcade-vein-0.txt"
+    // Looking at another game or refusing a replay changes nothing about it.
+    assert visit.page.find_game(2) && !visit.page.watch("${text}x", "")
+    assert visit.page.text(TEXT_FILE_NAME) == "bloodcade-vein-0.txt"
+    for (game, id) in [(0u32, "vein"), (1, "clot"), (2, "platelet")] {
+        assert visit.page.start(game, 4, "")
+        visit.page.play_robot(1500)
+        for _ in 0..20_000 {
+            if visit.page.mode is .Over { break }
+            wait(mut visit, 1)
+        }
+        assert visit.page.mode is .Over && visit.page.score > 0
+        assert visit.page.text(TEXT_FILE_NAME) == "bloodcade-$id-${visit.page.score}.txt"
+    }
+}
+
 test "bad replays are refused with a reason, and the page goes on" {
     let visit = visit()
     play_short_game(mut visit, 5)

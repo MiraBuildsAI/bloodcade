@@ -64,7 +64,7 @@ pub fn ReplayError.to_str(error: ReplayError) -> str {
     match error {
         .NotAReplay => "This isn't a replay. It should start with \"bloodcade.\""
         .TooLong => "This text is too long to be a replay."
-        .Damaged => "This replay is damaged. Please copy the whole text again."
+        .Damaged => "This replay is damaged, or a part of it is missing."
         .UnknownGame => "This replay is for a game that isn't here."
         .OtherVersion => "This replay is from another version of the game."
         .WrongEnd => "This replay doesn't fit its game: it ends in the wrong place."
@@ -81,15 +81,16 @@ pub fn read_replay(text: [u8]) -> Replay fails { ReplayError } {
     for letter in text {
         if letter == ' ' || letter == '\n' || letter == '\r' || letter == '\t' { continue }
         if letter == '.' {
+            if dot_count == 0 && !clean.view_of().eq(REPLAY_NAME) { fail .NotAReplay }
             if dot_count == dots.len() { fail .Damaged }
             dots[dot_count] = clean.len()
             dot_count += 1
         }
         clean.push(letter)
     }
-    let whole = clean.view_of()
-    if dot_count == 0 || !whole[0..dots[0]].eq(REPLAY_NAME) { fail .NotAReplay }
+    if dot_count == 0 { fail .NotAReplay }
     if dot_count < dots.len() { fail .Damaged }
+    let whole = clean.view_of()
     let check = check_letters(whole[0..dots[5] + 1])
     if !whole[dots[5] + 1..].eq(check) { fail .Damaged }
     let game = read_id(whole[dots[0] + 1..dots[1]])?

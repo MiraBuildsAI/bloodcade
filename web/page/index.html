@@ -35,6 +35,7 @@
       <button id="again" type="button" data-label="Play again"></button>
       <button id="watch" type="button" data-label="Watch replay"></button>
       <button id="copy" type="button" data-label="Copy replay"></button>
+      <button id="save" type="button" data-label="Save replay"></button>
       <button id="leave" type="button" data-label="Menu"></button>
     </section>
   </div>
@@ -48,11 +49,15 @@
 <dialog id="replay-dialog" aria-labelledby="replay-title">
   <form method="dialog">
     <h2 id="replay-title" data-label="Replay"></h2>
-    <label for="replay-text">Paste a replay here. It is a whole game as text.</label>
+    <label for="replay-text">Paste a replay here, or open a file with one. It is a whole game as text.</label>
     <textarea id="replay-text" rows="6" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
     <p id="replay-error" role="alert"></p>
-    <button id="replay-play" type="button" data-label="Watch"></button>
-    <button id="replay-close" type="submit" data-label="Close"></button>
+    <input id="replay-file" type="file" accept=".txt,text/plain" hidden>
+    <div id="replay-buttons">
+      <button id="replay-open" type="button" data-label="Open a file"></button>
+      <button id="replay-play" type="button" data-label="Watch"></button>
+      <button id="replay-close" type="submit" data-label="Close"></button>
+    </div>
   </form>
 </dialog>
 

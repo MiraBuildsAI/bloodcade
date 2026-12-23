@@ -8,7 +8,7 @@ A pack of small classic games that run on one web page, written in [Blood](https
   <img src="docs/images/menu.png" width="336" alt="The menu with the game Vein and a button to watch a replay">
 </p>
 
-The whole page is one file of 115 KB. It needs no server, loads nothing from anywhere, and works offline.
+The whole page is one file of 117 KB. It needs no server, loads nothing from anywhere, and works offline.
 
 - **Vein**, our Snake: swim through a blood vessel, eat cells and grow, and don't hit the wall or yourself. A cell is fresh when it appears and worth 5 points, and it fades to 1 point if you take the long way round.
 - **Clot**: shapes of blood clot fall into a vessel. A full row dissolves, and more rows at once are worth far more. Eight rows fill the heart. Then you can let it beat: every cell falls into the gaps below it, and all rows that are full now dissolve together. It gets faster until the vessel is blocked.
@@ -39,6 +39,8 @@ The same seed and the same button presses always give the same game. So a whole 
     bloodcade.vein.1.000007ea.1600.BJ6TKwOI7kBLpHJjiBLxYJqCK4fIzuBLxJJriBLxTJqCK5ZJiCKoCI7SLhVJ.SNVS-b
 
 Choose "Watch a replay" in the menu and paste it there. Hold any key to watch it faster. The page first plays the replay out of sight and refuses one that doesn't end where it says.
+
+"Save replay" puts the same text into a small file, like `bloodcade-vein-39.txt`, and "Open a file" next to the box plays it again. Nothing is sent anywhere.
 
 ## How it's built
 
@@ -73,15 +75,15 @@ Measured on 23 December 2026 on an Intel Core i9-14900K that was busy with other
 
 | | Plain | gzip | Brotli |
 |---|---|---|---|
-| The whole page | 114.9 KB | 76.3 KB | 73.6 KB |
-| Only the Blood module | 166.3 KB | 68.5 KB | 57.0 KB |
+| The whole page | 116.6 KB | 76.7 KB | 73.8 KB |
+| Only the Blood module | 165.2 KB | 68.4 KB | 56.3 KB |
 
 The module is packed inside the page, which is why the page is smaller.
 
 | One frame: a step, drawing, and the pixels for the canvas | Average | 1 in 1000 is slower than |
 |---|---|---|
-| In V8, the engine of Chrome | 0.04 to 0.07 ms | 0.09 to 0.16 ms |
-| Native | 0.02 to 0.04 ms | 0.04 to 0.09 ms |
+| In V8, the engine of Chrome | 0.04 to 0.08 ms | 0.09 to 0.19 ms |
+| Native | 0.02 to 0.04 ms | 0.04 to 0.10 ms |
 
 A 60 Hz screen gives each frame 16.7 ms. The numbers are ranges over the three games, and because other programs on that PC moved them. They don't include the browser putting the canvas on the screen. While playing, a frame asks for no memory at all.
 

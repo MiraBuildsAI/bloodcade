@@ -11,7 +11,7 @@ const KEYS = {
   Space: FIRE, Enter: FIRE, NumpadEnter: FIRE, KeyX: FIRE, ShiftLeft: EXTRA, ShiftRight: EXTRA, KeyC: EXTRA, KeyZ: EXTRA, KeyP: PAUSE, Escape: PAUSE,
 }
 // The same numbers as in web/page.blood.
-const TEXT = { id: 0, title: 1, summary: 2, help: 3, replay: 4, scores: 5, resultTitle: 6, result: 7, error: 8, keys: 9 }
+const TEXT = { id: 0, title: 1, summary: 2, help: 3, replay: 4, scores: 5, resultTitle: 6, result: 7, error: 8, keys: 9, fileName: 10 }
 const IDLE = 0, RUNNING = 1, PAUSED = 2, OVER = 3, WATCHING = 4, CHANGED = 8
 
 // ---- Blood ----
@@ -21,7 +21,9 @@ const unpacked = new Response(new Blob([packed]).stream().pipeThrough(new Decomp
 const blood = (await WebAssembly.instantiate(await unpacked.arrayBuffer(), {})).instance.exports
 blood.__wasm_call_ctors?.()
 
-const PIXEL_BYTES = WIDTH * HEIGHT * 4, TEXT_BYTES = 140000, SAMPLE_COUNT = 4096
+const PIXEL_BYTES = WIDTH * HEIGHT * 4, SAMPLE_COUNT = 4096
+// With room for one more letter, a text that is cut off is still too long to be a replay.
+const REPLAY_LIMIT = blood.bc_replay_limit(), TEXT_BYTES = REPLAY_LIMIT + 4
 const pixelsAt = blood.blood_alloc(PIXEL_BYTES, 16) >>> 0
 const textAt = blood.blood_alloc(TEXT_BYTES, 16) >>> 0
 const savedAt = blood.blood_alloc(256, 16) >>> 0
@@ -253,7 +255,7 @@ const showPanel = (name, title, text, buttons) => {
   setLabel($('panel-title'), title, 3)
   $('panel-text').textContent = text
   $('scores').replaceChildren()
-  for (const id of ['resume', 'again', 'watch', 'copy', 'leave']) $(id).hidden = !buttons.includes(id)
+  for (const id of ['resume', 'again', 'watch', 'copy', 'save', 'leave']) $(id).hidden = !buttons.includes(id)
   setLabel($('copy'), 'Copy replay')
   setLabel($('again'), name === 'over' ? 'Play again' : name === 'paused' ? 'Start over' : 'Play')
   setLabel($('watch'), name === 'watched' ? 'Watch again' : 'Watch replay')
@@ -266,7 +268,7 @@ const showOver = isWatching => {
   const scores = readText(TEXT.scores)
   save('scores.' + current.id, scores)
   lastReplay = readText(TEXT.replay)
-  showPanel('over', readText(TEXT.resultTitle), readText(TEXT.result), ['again', ...(lastReplay ? ['watch', 'copy'] : []), 'leave'])
+  showPanel('over', readText(TEXT.resultTitle), readText(TEXT.result), ['again', ...(lastReplay ? ['watch', 'copy', 'save'] : []), 'leave'])
   const list = scores.split(' ').slice(1)
   if (list.length > 1) for (const score of list) {
     const item = document.createElement('li')
@@ -319,7 +321,7 @@ const showPauseButton = mode => {
 }
 const isPlaying = () => current && (frame & 3) === RUNNING
 const moveFocus = by => {
-  const root = current ? $('panel') : $('menu')
+  const root = $('replay-dialog').open ? $('replay-dialog') : current ? $('panel') : $('menu')
   const buttons = [...root.querySelectorAll('button')].filter(button => button.offsetParent)
   const at = buttons.indexOf(document.activeElement)
   buttons[at < 0 ? 0 : (at + by + buttons.length) % buttons.length]?.focus()
@@ -414,6 +416,15 @@ $('copy').addEventListener('click', async () => {
     $('news').textContent = 'The replay is copied.'
   } catch { openReplay(lastReplay) }
 })
+$('save').addEventListener('click', () => {
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(new Blob([lastReplay], { type: 'text/plain' }))
+  link.download = readText(TEXT.fileName)
+  link.click()
+  // The browser may take a moment to read it.
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000)
+  $('news').textContent = 'Saving the replay as ' + link.download
+})
 
 const openReplay = text => {
   $('replay-text').value = text
@@ -422,12 +433,29 @@ const openReplay = text => {
   if (text) $('replay-text').select()
 }
 $('open-replay').addEventListener('click', () => openReplay(''))
-$('replay-play').addEventListener('click', () => {
-  const text = $('replay-text').value
+const playReplay = text => {
   if (!watch(text)) { $('replay-error').textContent = readText(TEXT.error); return }
   lastReplay = text
   $('replay-dialog').close()
   $('stage').focus({ preventScroll: true })
+}
+$('replay-play').addEventListener('click', () => playReplay($('replay-text').value))
+$('replay-open').addEventListener('click', () => {
+  // Without this, choosing the same file again would do nothing.
+  $('replay-file').value = ''
+  try { $('replay-file').showPicker() } catch { $('replay-error').textContent = 'Your browser needs a click, a tap or a key to open files.' }
+})
+$('replay-file').addEventListener('change', async () => {
+  const file = $('replay-file').files[0]
+  if (!file) return
+  // A file that is too big isn't read. Any other text of that length gets the same answer.
+  const isTooBig = file.size > REPLAY_LIMIT
+  const text = isTooBig ? '' : await file.text().catch(() => undefined)
+  // By now the dialog may be closed, or another file chosen.
+  if (!$('replay-dialog').open || $('replay-file').files[0] !== file) return
+  $('replay-text').value = text ?? ''
+  if (text === undefined) $('replay-error').textContent = "This file can't be read."
+  else playReplay(isTooBig ? ' '.repeat(TEXT_BYTES) : $('replay-text').value)
 })
 
 const rest = () => {
@@ -456,11 +484,9 @@ const showFrame = time => {
   else if (mode === OVER) showOver(!!(frame & WATCHING))
   else if (shownPanel) hidePanel()
   const pressed = blood.bc_menu_buttons(page)
-  if (!$('replay-dialog').open) {
-    if (pressed & (UP | LEFT)) moveFocus(-1)
-    if (pressed & (DOWN | RIGHT)) moveFocus(1)
-    if (pressed & FIRE) document.activeElement?.click()
-  }
+  if (pressed & (UP | LEFT)) moveFocus(-1)
+  if (pressed & (DOWN | RIGHT)) moveFocus(1)
+  if (pressed & FIRE) document.activeElement?.click()
 }
 const run = time => {
   try { showFrame(time) } catch (error) {

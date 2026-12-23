@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { inflateRawSync } from 'node:zlib'
 
 export const FRAME_TIME = 1000 / 60
-const PIXELS = 144 * 192, TEXT_BYTES = 140000
+const PIXELS = 144 * 192
 
 /// The module inside a built page, or a .wasm file as it is.
 export const readModule = path => {
@@ -17,6 +17,7 @@ export const readModule = path => {
 export const openPage = path => {
   const blood = new WebAssembly.Instance(new WebAssembly.Module(readModule(path)), {}).exports
   blood.__wasm_call_ctors?.()
+  const TEXT_BYTES = blood.bc_replay_limit() + 4
   const pixels = blood.blood_alloc(PIXELS * 4, 16) >>> 0, text = blood.blood_alloc(TEXT_BYTES, 16) >>> 0
   const page = blood.bc_open(false)
   return {

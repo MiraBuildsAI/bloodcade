@@ -40,6 +40,10 @@ pub fn c_start(handle: u64, game: u32, seed: u32, scores: [u8]) -> bool {
     std.hot.with_box_mut<Page, bool>(handle) { mut page => page.start(game, seed, scores) }
 }
 
+/// The most bytes a replay can have.
+@export("bc_replay_limit")
+pub fn c_replay_limit() -> u32 { kit.MAX_REPLAY_TEXT.to_u32() }
+
 /// Which game a replay is for, or -1.
 @export("bc_replay_game")
 pub fn c_replay_game(handle: u64, replay: [u8]) -> i32 {

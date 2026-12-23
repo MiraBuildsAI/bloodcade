@@ -435,6 +435,9 @@ pub fn Page.error_text(page: Page) -> str {
     if page.error is .Some(error) { error.to_str() } else { "" }
 }
 
+/// What to call a file with the replay. It has only small letters, digits and dashes before its ending.
+priv fn Page.file_name(page: Page) -> str { "bloodcade-${page.playing.id}-${page.score}.txt" }
+
 // The texts that JavaScript can ask for, by number.
 priv const TEXT_ID: u32 = 0
 priv const TEXT_TITLE: u32 = 1
@@ -446,8 +449,9 @@ priv const TEXT_RESULT_TITLE: u32 = 6
 priv const TEXT_RESULT: u32 = 7
 priv const TEXT_ERROR: u32 = 8
 priv const TEXT_KEYS: u32 = 9
+priv const TEXT_FILE_NAME: u32 = 10
 
-/// One of the texts above. The first four and the last one are about the game that was found last.
+/// One of the texts above. The first four and `TEXT_KEYS` are about the game that was found last.
 pub fn Page.text(page: Page, which: u32) -> str {
     match which {
         TEXT_ID => page.about.id.clone()
@@ -460,6 +464,7 @@ pub fn Page.text(page: Page, which: u32) -> str {
         TEXT_RESULT => page.result_text()
         TEXT_ERROR => page.error_text()
         TEXT_KEYS => page.about.keys.clone()
+        TEXT_FILE_NAME => page.file_name()
         _ => ""
     }
 }

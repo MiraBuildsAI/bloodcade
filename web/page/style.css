@@ -90,4 +90,5 @@ dialog { margin: auto; width: min(92vw, 520px); padding: 20px; color: var(--w); 
 dialog::backdrop { background: rgb(0 0 0 / .7); }
 dialog h2 { margin-bottom: 10px; }
 textarea { width: 100%; margin: 8px 0; padding: 8px; font: 16px/1.4 ui-monospace, monospace; color: var(--w); background: var(--d); border: 2px solid var(--m); border-radius: 4px; resize: vertical; word-break: break-all; }
+#replay-buttons { display: flex; flex-wrap: wrap; gap: 10px; }
 #replay-error { min-height: 1.5em; margin-bottom: 8px; color: var(--y); }

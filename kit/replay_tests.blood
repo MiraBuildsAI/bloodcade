@@ -131,6 +131,7 @@ test "a hostile replay with the right check letters is still refused" {
     assert replay_error("") == .Some(.NotAReplay)
     assert replay_error("hello there") == .Some(.NotAReplay)
     assert replay_error("bloodcad.vein.1.0000002a.203..") == .Some(.NotAReplay)
+    assert replay_error("Any other text. It may have. As many. Dots. As. It. Likes. To.") == .Some(.NotAReplay)
 }
 
 test "a very long text is refused at once" {
