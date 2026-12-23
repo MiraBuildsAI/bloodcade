@@ -27,16 +27,7 @@ priv fn draw_game(game: Game, stage: kit.Stage, view: kit.View, mut screen: kit.
     screen.rect(kit.INK, 0, 0, kit.WIDTH, kit.BAR_HEIGHT)
     screen.score_line(SCORE_ICON, stage.score, view.best)
     game.draw_side(view.is_calm, mut screen)
-    if game.phase is .Ending && game.time > 56 { draw_sign("BLOCKED", mut screen) }
-}
-
-priv fn draw_sign(text: str, mut screen: kit.Screen) {
-    let width = kit.text_width(text) + 12
-    let x = FIELD_X + (FIELD_WIDTH - width) / 2
-    screen.rect(kit.INK, x, FIELD_Y + 70, width, 19)
-    screen.rect(kit.RED, x, FIELD_Y + 70, width, 1)
-    screen.rect(kit.RED, x, FIELD_Y + 88, width, 1)
-    screen.text(text, x + 6, FIELD_Y + 76, kit.BONE)
+    if game.phase is .Ending && game.time > 56 { screen.sign("BLOCKED", FIELD_X + FIELD_WIDTH / 2, FIELD_Y + 70) }
 }
 
 /// The vessel. Its wall swells when the heart beats.
@@ -62,9 +53,9 @@ priv fn draw_cell(x: i32, y: i32, look: Look, links: u8, eyes: Eyes, mut screen:
     let to = if right { x + 9 } else { x + 8 }
     screen.rect(look.base, from, y + 2, to - from, 5)
     screen.rect(look.base, if left { x } else { x + 2 }, y + 1, (if right { 9 } else { 7 }) - (if left { 0 } else { 2 }), 7)
-    if up { screen.rect(look.base, x + 1, y, 7, 2) }
+    if up { screen.rect(look.base, from, y, to - from, 2) }
     else { screen.rect(look.light, if left { x } else { x + 2 }, y + 1, (if right { 9 } else { 6 }) - (if left { 0 } else { 2 }), 1) }
-    if down { screen.rect(look.base, x + 1, y + 7, 7, 2) }
+    if down { screen.rect(look.base, from, y + 7, to - from, 2) }
     else { screen.rect(look.dark, if left { x } else { x + 2 }, y + 7, (if right { 9 } else { 7 }) - (if left { 0 } else { 2 }), 1) }
     if !right { screen.rect(look.dark, x + 7, y + 2, 1, if down { 7 } else { 5 }) }
     if !left && !up { screen.dot(look.light, x + 1, y + 2) }
@@ -198,8 +189,8 @@ priv fn draw_shadow(x: i32, y: i32, links: u8, mut screen: kit.Screen) {
     let left: i32 = if links & kit.LEFT == 0 { 1 } else { 0 }
     let right: i32 = if links & kit.RIGHT == 0 { 8 } else { 9 }
     screen.rect(kit.DUSK, x + left, y + 1, right - left, 7)
-    if links & kit.DOWN != 0 { screen.rect(kit.DUSK, x + 1, y + 8, 7, 1) }
-    if links & kit.UP != 0 { screen.rect(kit.DUSK, x + 1, y, 7, 1) }
+    if links & kit.DOWN != 0 { screen.rect(kit.DUSK, x + left, y + 8, right - left, 1) }
+    if links & kit.UP != 0 { screen.rect(kit.DUSK, x + left, y, right - left, 1) }
     if links & kit.UP == 0 { screen.rect(kit.RED, x + left, y, right - left, 1) }
     if links & kit.DOWN == 0 { screen.rect(kit.RED, x + left, y + 8, right - left, 1) }
     if links & kit.LEFT == 0 { screen.rect(kit.RED, x, y + 1, 1, 7) }

@@ -1,0 +1,96 @@
+/// A robot that clears one level after the other. It plays for tests and measurements.
+///
+/// It works out where the next drop comes down, and meets it with the part of the platelet that
+/// throws it at a virus. It uses the keys in every other level, and a finger in the ones between.
+namespace platelet
+
+/// After this many steps without hitting anything, it aims at random.
+priv const LOST_STEPS: u32 = 700
+
+/// The buttons to hold in the next step.
+priv fn robot_buttons(game: Game) -> u8 {
+    let is_holding = false
+    for drop in game.drops { if drop.flight is .Held(_) { is_holding = true } }
+    let way = robot_target(game) - game.platelet
+    let fire = if is_holding && game.held_for > 30 && game.age % 2 == 0 && way.abs() < 4 * PIXEL { kit.FIRE } else { 0 }
+    if uses_finger(game) || way.abs() < 2 * PIXEL { fire }
+    else if way < 0 { fire | kit.LEFT }
+    else { fire | kit.RIGHT }
+}
+
+/// How far to drag in the next step.
+priv fn robot_drag(game: Game) -> i8 {
+    if !uses_finger(game) { return 0 }
+    std.num.clamp((robot_target(game) - game.platelet) / PIXEL, -9, 9).to_i8()
+}
+
+priv fn uses_finger(game: Game) -> bool { game.level % 2 == 1 }
+
+/// Where the platelet should be.
+priv fn robot_target(game: Game) -> i32 {
+    let speed = game.speed()
+    let soonest: i32 = 100_000
+    let landing: Option<i32> = .None
+    for drop in game.drops {
+        if !(drop.flight is .Flying) { continue }
+        let (across, along) = SLANTS[drop.slant.to_u64()]
+        let height = PLATELET_TOP * PIXEL - HALF - drop.y
+        // A drop on its way up comes back from about the lowest virus.
+        let way = if drop.is_down { height } else { drop.y - game.lowest_virus() + PLATELET_TOP * PIXEL - game.lowest_virus() }
+        let steps = way * 4 / (speed * along / 256)
+        if height < 0 || steps >= soonest { continue }
+        soonest = steps
+        let sideways = way / 64 * across / along * 64
+        landing = .Some(fold(if drop.is_right { drop.x + sideways } else { drop.x - sideways }))
+    }
+    // There may be time to catch a helper.
+    for falling in game.helpers {
+        if falling.is_there && falling.y > 120 * PIXEL && soonest > 45 { return falling.x }
+    }
+    let .Some(x) = landing else { return MIDDLE * PIXEL }
+    x - game.best_offset(x)
+}
+
+/// The height of the lowest virus.
+priv fn Game.lowest_virus(game: Game) -> i32 {
+    for i in 0..CELL_COUNT {
+        let at = CELL_COUNT - 1 - i
+        if game.places[at] != FREE && game.places[at] != PLAQUE { return middle_of(at).1 * PIXEL }
+    }
+    VIRUS_TOP * PIXEL
+}
+
+/// Folds a way that would go through the walls back into the vessel.
+priv fn fold(x: i32) -> i32 {
+    let (first, room) = (LEFT * PIXEL + HALF, (RIGHT - LEFT) * PIXEL - 2 * HALF)
+    let way = (x - first + 8 * room) % (2 * room)
+    first + (if way > room { 2 * room - way } else { way })
+}
+
+/// How far from the middle of the platelet to meet a drop that comes down at `x`, to hit a virus next.
+priv fn Game.best_offset(game: Game, x: i32) -> i32 {
+    let step = (game.reach() + HALF) / SLANT_COUNT
+    if game.quiet > LOST_STEPS {
+        return ((game.quiet / 300 * 7 % 17).to_i32() - 8) * step
+    }
+    let target = game.left % 2 == 0
+    let best = (std.i32.MAX, 0i32)
+    for at in 0..CELL_COUNT {
+        let i = if target { CELL_COUNT - 1 - at } else { at }
+        if game.places[i] == FREE || game.places[i] == PLAQUE { continue }
+        let (virus_x, virus_y) = middle_of(i)
+        let height = PLATELET_TOP - 3 - virus_y
+        for slant in 0..SLANT_COUNT {
+            let (across, along) = SLANTS[slant.to_u64()]
+            let sideways = height * across / along * PIXEL
+            for side in [-1i32, 1] {
+                let miss = (fold(x + side * sideways) - virus_x * PIXEL).abs()
+                let offset = side * (slant * step + step / 2)
+                if miss < best.0 { best = (miss, offset) }
+            }
+        }
+        // The lowest one, or the highest one, is enough.
+        break
+    }
+    best.1
+}

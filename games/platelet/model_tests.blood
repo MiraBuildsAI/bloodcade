@@ -1,0 +1,440 @@
+/// The rules of Platelet once more, written to be obvious instead of fast, to compare the real game
+/// with after every step. Everything is a box in a list here, and nothing is shared with
+/// `rules.blood` but the numbers of the buttons and the texts of the levels.
+namespace platelet
+
+/// Edges in 256ths of a pixel. The right and the lower one are just outside.
+@derive(Copy, Eq, Show)
+priv struct Box { left: i32, top: i32, right: i32, bottom: i32 }
+
+@derive(Copy)
+priv struct ModelVirus { box: Box, kind: u8, row: i32, column: i32 }
+
+@derive(Copy)
+priv struct ModelDrop { is_there: bool, is_held: bool, offset: i32, x: i32, y: i32, slant: i32, side: i32, along: i32 }
+
+/// `kind` is `w`, `t`, `s` or `l`, for wide, twin, sticky and slow.
+@derive(Copy)
+priv struct ModelHelper { kind: u8, is_there: bool, x: i32, y: i32 }
+
+priv struct Model {
+    /// The viruses and the plaque that are left, row by row.
+    viruses: Vec<ModelVirus>
+    drops: [ModelDrop; 3]
+    helpers: [ModelHelper; 3]
+    platelet: i32
+    push: i32
+    level: u32
+    spares: u32
+    score: u32
+    wide: i32
+    sticky: i32
+    slow: i32
+    held_for: u32
+    touches: i32
+    quiet: u32
+    streak: u32
+    until_helper: u32
+    /// How many more steps nothing flies, and what comes then: `d` a new drop, `l` a new level, `e`
+    /// the end.
+    wait: u32
+    then: u8
+    is_over: bool
+    random: std.rand.Rng
+}
+
+priv const NO_MODEL_DROP: ModelDrop = ModelDrop { is_there: false, is_held: false, offset: 0, x: 0, y: 0, slant: 0, side: 1, along: -1 }
+priv const NO_MODEL_HELPER: ModelHelper = ModelHelper { kind: ' ', is_there: false, x: 0, y: 0 }
+
+priv fn new_model(seed: u32) -> Model {
+    let model = Model {
+        viruses: []
+        drops: [NO_MODEL_DROP; 3]
+        helpers: [NO_MODEL_HELPER; 3]
+        platelet: 72 * 256
+        push: 0
+        level: 0
+        spares: 2
+        score: 0
+        wide: 0
+        sticky: 0
+        slow: 0
+        held_for: 0
+        touches: 0
+        quiet: 0
+        streak: 0
+        until_helper: 4
+        wait: 0
+        then: ' '
+        is_over: false
+        random: std.rand.seeded(seed.to_u64())
+    }
+    model.build_level()
+    model.new_drop()
+    model
+}
+
+priv fn Model.build_level(mut model: Model) {
+    model.viruses = []
+    let row: i32 = 0
+    for line in LEVEL_TEXTS[(model.level % 10).to_u64()].rows.lines() {
+        let column: i32 = 0
+        for letter in line.trim().chars() {
+            let (left, top) = ((6 + 12 * column) * 256, (32 + 10 * row) * 256)
+            let kind = if letter == 'o' && model.level >= 10 { 'O' } else { letter.to_u8() }
+            if letter != '.' {
+                let box = Box { left, top, right: left + 12 * 256, bottom: top + 10 * 256 }
+                model.viruses.push(ModelVirus { box, kind, row, column })
+            }
+            column += 1
+        }
+        row += 1
+    }
+}
+
+priv fn Model.new_drop(mut model: Model) {
+    model.drops = [NO_MODEL_DROP; 3]
+    model.drops[0] = ModelDrop { is_there: true, is_held: true, offset: 768, ..NO_MODEL_DROP }
+    model.helpers = [NO_MODEL_HELPER; 3]
+    model.held_for = 0
+    model.touches = 0
+    model.quiet = 0
+    model.streak = 0
+    model.wide = 0
+    model.sticky = 0
+    model.slow = 0
+    model.carry()
+}
+
+priv fn Model.half(model: Model) -> i32 { if model.wide > 0 { 21 * 256 } else { 14 * 256 } }
+
+priv fn Model.platelet_box(model: Model) -> Box {
+    Box { left: model.platelet - model.half(), top: 174 * 256, right: model.platelet + model.half(), bottom: 182 * 256 }
+}
+
+priv fn between(x: i32, least: i32, most: i32) -> i32 { if x < least { least } else if x > most { most } else { x } }
+
+priv fn Model.push_inside(mut model: Model) {
+    model.platelet = between(model.platelet, 6 * 256 + model.half(), 138 * 256 - model.half())
+}
+
+priv fn Model.carry(mut model: Model) {
+    for i in 0..3 {
+        if !model.drops[i].is_held { continue }
+        let x = model.platelet + between(model.drops[i].offset, 0 - model.half(), model.half())
+        model.drops[i].x = between(x, 9 * 256, 135 * 256)
+        model.drops[i].y = 171 * 256
+    }
+}
+
+priv fn box_around(x: i32, y: i32, width: i32, height: i32) -> Box {
+    Box { left: x - width * 128, top: y - height * 128, right: x + width * 128, bottom: y + height * 128 }
+}
+
+/// How much two boxes share.
+priv fn shared(a: Box, b: Box) -> i32 {
+    let width = std.num.min(a.right, b.right) - std.num.max(a.left, b.left)
+    let height = std.num.min(a.bottom, b.bottom) - std.num.max(a.top, b.top)
+    if width <= 0 || height <= 0 { 0 } else { width * height }
+}
+
+/// Moves on by one step.
+priv fn advance_model(mut model: Model, held: u8, pressed: u8, drag: i32) {
+    if model.then == 'e' {
+        model.wait -= 1
+        model.is_over = model.wait == 0
+        return
+    }
+    let before = model.platelet_box()
+    let is_left = held & kit.LEFT != 0
+    let is_right = held & kit.RIGHT != 0
+    if is_left == is_right || pressed & (kit.LEFT | kit.RIGHT) != 0 { model.push = 0 }
+    if is_left != is_right {
+        // 1.25 pixels in the first step, a quarter more in each one after it, up to 4.5.
+        model.push = if model.push == 0 { 320 } else { between(model.push + 64, 0, 1152) }
+        model.platelet += if is_left { 0 - model.push } else { model.push }
+    }
+    model.platelet += drag * 256
+    model.push_inside()
+
+    if model.wait > 0 {
+        model.carry()
+        model.wait -= 1
+        if model.wait > 0 { return }
+        if model.then == 'l' {
+            model.level += 1
+            if model.spares < 3 { model.spares += 1 }
+            model.build_level()
+        }
+        model.then = ' '
+        model.new_drop()
+        return
+    }
+    if model.wide > 0 { model.wide -= 1 }
+    if model.sticky > 0 { model.sticky -= 1 }
+    if model.slow > 0 { model.slow -= 1 }
+
+    let after = model.platelet_box()
+    let swept = Box { left: std.num.min(before.left, after.left), right: std.num.max(before.right, after.right), ..after }
+    model.drop_helpers(swept)
+    model.push_inside()
+    let wider = model.platelet_box()
+    swept.left = std.num.min(swept.left, wider.left)
+    swept.right = std.num.max(swept.right, wider.right)
+
+    model.quiet += 1
+    model.carry()
+    let is_holding = model.drops[0].is_held || model.drops[1].is_held || model.drops[2].is_held
+    model.held_for = if is_holding { model.held_for + 1 } else { 0 }
+    if is_holding && (pressed & kit.FIRE != 0 || model.held_for == 480) {
+        model.held_for = 0
+        for i in 0..3 {
+            if model.drops[i].is_held {
+                model.drops[i].is_held = false
+                model.throw(i)
+            }
+        }
+    }
+    for i in 0..3 {
+        if !model.drops[i].is_there || model.drops[i].is_held { continue }
+        if shared(box_around(model.drops[i].x, model.drops[i].y, 6, 6), swept) > 0 { model.touch(i) }
+        model.fly(i)
+        if model.then == 'l' { return }
+    }
+    if model.drops[0].is_there || model.drops[1].is_there || model.drops[2].is_there { return }
+    if model.spares == 0 {
+        model.then = 'e'
+        model.wait = 70
+    } else {
+        model.spares -= 1
+        model.then = 'd'
+        model.wait = 45
+    }
+}
+
+priv fn Model.throw(mut model: Model, i: u64) {
+    let offset = model.drops[i].x - model.platelet
+    let way = if offset < 0 { 0 - offset } else { offset }
+    model.drops[i].slant = std.num.min(way * 10 / (model.half() + 768), 9)
+    if offset > 0 { model.drops[i].side = 1 }
+    if offset < 0 { model.drops[i].side = -1 }
+    model.drops[i].along = -1
+}
+
+priv fn Model.touch(mut model: Model, i: u64) {
+    model.drops[i].y = 171 * 256
+    model.throw(i)
+    model.streak = 0
+    if model.touches < 50 { model.touches += 1 }
+    if model.sticky > 0 {
+        model.drops[i].is_held = true
+        model.drops[i].offset = model.drops[i].x - model.platelet
+    }
+}
+
+priv fn Model.speed(model: Model) -> i32 {
+    let speed = 460 + 24 * (if model.level > 40 { 40 } else { model.level.to_i32() }) + 4 * model.touches
+    if speed > 960 { speed = 960 }
+    if model.slow > 0 { speed * 2 / 3 } else { speed }
+}
+
+/// How far to go sideways, and up or down, with a speed of 1024.
+priv fn way_of(slant: i32) -> (i32, i32) {
+    match slant {
+        0 => (160, 1011)
+        1 => (265, 989)
+        2 => (367, 956)
+        3 => (465, 912)
+        4 => (558, 859)
+        5 => (644, 796)
+        6 => (724, 724)
+        7 => (796, 644)
+        8 => (859, 558)
+        _ => (904, 481)
+    }
+}
+
+/// Lets a drop fly for one step, in parts of less than a pixel: first sideways, then up or down.
+priv fn Model.fly(mut model: Model, i: u64) {
+    let speed = model.speed()
+    let parts = speed / 256 + 1
+    let level = model.level
+    for part in 1..=parts {
+        // A new slant counts from the next part on.
+        let way = way_of(model.drops[i].slant)
+        for is_sideways in [true, false] {
+            let drop = model.drops[i]
+            if drop.is_held { return }
+            let whole = speed * (if is_sideways { way.0 } else { way.1 }) / 1024
+            let length = whole * part / parts - whole * (part - 1) / parts
+            let to = drop
+            if is_sideways { to.x += length * drop.side } else { to.y += length * drop.along }
+            let box = box_around(to.x, to.y, 6, 6)
+            if box.left < 6 * 256 || box.right > 138 * 256 || box.top < 24 * 256 {
+                model.bounce(i, is_sideways)
+            } else if shared(box, model.platelet_box()) > 0 {
+                model.touch(i)
+                // The rest of this part is over.
+                break
+            } else {
+                // The box that is touched most is hit.
+                let hit: Option<u64> = .None
+                let most: i32 = 0
+                for n in 0..model.viruses.len() {
+                    let area = shared(box, model.viruses[n].box)
+                    if area > most {
+                        most = area
+                        hit = .Some(n)
+                    }
+                }
+                if hit is .Some(n) {
+                    model.bounce(i, is_sideways)
+                    model.knock(model.viruses[n])
+                    if model.then == 'l' { return }
+                } else {
+                    model.drops[i] = to
+                }
+            }
+        }
+    }
+    assert model.level == level
+    if model.drops[i].y - 768 >= 192 * 256 { model.drops[i] = NO_MODEL_DROP }
+}
+
+priv fn Model.bounce(mut model: Model, i: u64, is_sideways: bool) {
+    if is_sideways { model.drops[i].side = 0 - model.drops[i].side }
+    else { model.drops[i].along = 0 - model.drops[i].along }
+    if model.quiet > 480 {
+        model.drops[i].slant = between(model.drops[i].slant + model.random.below(5).to_i32() - 2, 0, 9)
+    }
+}
+
+priv fn Model.knock(mut model: Model, virus: ModelVirus) {
+    if virus.kind == '#' { return }
+    model.quiet = 0
+    if virus.kind == '*' { model.burst(virus) } else { model.hurt(virus.row, virus.column) }
+    for left in model.viruses { if left.kind != '#' { return } }
+    model.score += 100
+    model.new_drop()
+    model.then = 'l'
+    model.wait = 100
+}
+
+/// All swollen ones that touch each other, even at a corner, burst together. Each hurts its
+/// neighbours once.
+priv fn Model.burst(mut model: Model, first: ModelVirus) {
+    let bursting: Vec<ModelVirus> = [first]
+    let next: u64 = 0
+    while next < bursting.len() {
+        let middle = bursting[next]
+        next += 1
+        model.hurt(middle.row, middle.column)
+        let around = model.viruses.clone()
+        for other in around {
+            let is_near = (other.row - middle.row).abs() <= 1 && (other.column - middle.column).abs() <= 1
+            if !is_near || other.kind == '#' { continue }
+            if other.kind != '*' {
+                model.hurt(other.row, other.column)
+                continue
+            }
+            let is_new = true
+            for known in bursting { if known.row == other.row && known.column == other.column { is_new = false } }
+            if is_new { bursting.push(other) }
+        }
+    }
+}
+
+priv fn Model.hurt(mut model: Model, row: i32, column: i32) {
+    let left: Vec<ModelVirus> = []
+    let is_out = false
+    for virus in model.viruses {
+        if virus.row != row || virus.column != column { left.push(virus) }
+        else if virus.kind == 'O' { left.push(ModelVirus { kind: 'o', ..virus }) }
+        else { is_out = true }
+    }
+    model.viruses = left
+    if !is_out { return }
+    model.streak += 1
+    model.score += if model.streak > 5 { 50 } else { model.streak * 10 }
+    model.until_helper -= 1
+    if model.until_helper > 0 { return }
+    model.until_helper = 5 + model.random.below(6).to_u32()
+    let kind = "wtsl".byte(model.random.below(4))
+    for i in 0..3 {
+        if !model.helpers[i].is_there {
+            model.helpers[i] = ModelHelper { kind, is_there: true, x: (12 + 12 * column) * 256, y: (37 + 10 * row) * 256 }
+            return
+        }
+    }
+}
+
+priv fn Model.drop_helpers(mut model: Model, swept: Box) {
+    for i in 0..3 {
+        if !model.helpers[i].is_there { continue }
+        model.helpers[i].y += 200
+        let helper = model.helpers[i]
+        let box = box_around(helper.x, helper.y, 12, 10)
+        if shared(box, swept) > 0 {
+            model.helpers[i].is_there = false
+            model.score += 20
+            match helper.kind {
+                'w' => model.wide = 1200
+                's' => model.sticky = 1200
+                'l' => model.slow = 720
+                _ => model.add_twin()
+            }
+        } else if box.top > 192 * 256 {
+            model.helpers[i].is_there = false
+        }
+    }
+}
+
+priv fn Model.add_twin(mut model: Model) {
+    let old = NO_MODEL_DROP
+    for i in 0..3 { if model.drops[2 - i].is_there { old = model.drops[2 - i] } }
+    for i in 0..3 {
+        if !model.drops[i].is_there {
+            model.drops[i] = ModelDrop { is_held: false, side: 0 - old.side, ..old }
+            return
+        }
+    }
+}
+
+/// What can be compared after every step.
+priv fn check_model(model: Model, game: Game, stage: kit.Stage) {
+    assert stage.score == model.score
+    assert stage.is_over() == model.is_over
+    assert game.level == model.level && game.spares == model.spares && game.platelet == model.platelet
+    assert (game.phase is .Playing) == (model.wait == 0 && !model.is_over)
+    assert (game.phase is .Cleared) == (model.wait > 0 && model.then == 'l')
+    assert (game.phase is .Missed) == (model.wait > 0 && model.then == 'd')
+    for i in 0..MOST_DROPS {
+        let (real, drop) = (game.drops[i], model.drops[i])
+        assert (real.flight is .Gone) != drop.is_there
+        assert (real.flight is .Held(_)) == drop.is_held
+        if !drop.is_there { continue }
+        assert real.x == drop.x && real.y == drop.y
+        if !drop.is_held {
+            assert real.slant == drop.slant && real.is_right == (drop.side == 1) && real.is_down == (drop.along == 1)
+        }
+    }
+    for i in 0..MOST_HELPERS {
+        assert game.helpers[i].is_there == model.helpers[i].is_there
+        if game.helpers[i].is_there { assert game.helpers[i].x == model.helpers[i].x && game.helpers[i].y == model.helpers[i].y }
+    }
+    assert game.wide.to_i32() == model.wide && game.sticky.to_i32() == model.sticky && game.slow.to_i32() == model.slow
+}
+
+/// The slower part of the check, for steps in which something was hit.
+priv fn check_model_viruses(model: Model, game: Game) {
+    let count: u64 = 0
+    let left: u32 = 0
+    for place in game.places { if place != FREE { count += 1 } }
+    assert count == model.viruses.len()
+    for virus in model.viruses {
+        let place = game.places[(virus.row * 11 + virus.column).to_u64()]
+        assert place == (match virus.kind { 'o' => VIRUS, 'O' => SHELL, '*' => SWOLLEN, _ => PLAQUE })
+        if virus.kind != '#' { left += 1 }
+    }
+    assert game.left == left
+}

@@ -52,6 +52,22 @@ test "the replay of a game gives its score" {
     }
 }
 
+/// When this fails, old replays no longer work. If that is meant, raise `About.version` and put the
+/// new text and numbers here.
+test "a replay from the first version still gives the same game" {
+    let text = "bloodcade.clot.1.000007ea.759.DLLLLLLLMMLLLLLLLLMMKKKKKKKKMMIILLLLMMIIIIKKKKKKKKMMKKKKKKKKMMKKKKKKKKKKMMKKMMMM4FIIIIILLMM4FIKKKKKKMMIIKKMMLLLLMMIIIIIILLLLLLLLLLMM6FKKKKKKKMMKKKKKKKKMMLLLLLLMMMM7FLLLLLMMIIMMIIKKKKMM4FIIIIILLLLLLLLLLMMIILLLLMM4FIIIIILLLLLLMMMM6FKKKMM4FIKKKKMM6FKKKKKKKMMLLMMIIIILLLLLLLLLLMM7FLLLLLMMIIIIIILLLLLLLLLLMMIIKKKKKKKKKKMMIILLMMIIIIKKMMoFIKiBFKFSMMYIL7BMMYIL7BMMYIK6BMMYIL7BMMYIL7BMMYIK6BMMYIL7BMMYIL7BMMYIK6BMMYIL7BMMYIL7BMMYIK6BMMYIL7BMMYIL.eSYApG"
+    let replay = kit.read_replay(text)?
+    let round: kit.Round<Game> = kit.start_round(replay.seed)
+    let reader = kit.ReplayReader.new()
+    for _ in 0..replay.steps {
+        let held = reader.take_step(replay)
+        round.step(held, reader.drag())
+    }
+    assert round.stage().is_over()
+    assert round.stage().score == 110 && round.game().rows() == 11
+    assert round.hash() == 7_345_766_585_968_046_090
+}
+
 test "a replay with a finger that drags isn't one of Clot" {
     let round: kit.Round<Game> = kit.start_round(1)
     round.step(0, 5)

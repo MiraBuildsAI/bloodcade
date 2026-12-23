@@ -1,0 +1,89 @@
+/// Every sound in Platelet, as text. See `kit/tune.blood` for how to read it.
+namespace platelet
+
+priv fn game_sounds() -> Vec<kit.Tune> {
+    [
+        FIRST_VIRUS.clone()
+        SECOND_VIRUS.clone()
+        THIRD_VIRUS.clone()
+        FOURTH_VIRUS.clone()
+        FIFTH_VIRUS.clone()
+        WALL.clone()
+        PLATELET.clone()
+        CRACK.clone()
+        BURST.clone()
+        HELPER.clone()
+        LAUNCH.clone()
+        MISSED.clone()
+        CLEARED.clone()
+        DRIED_UP.clone()
+    ]
+}
+
+/// The longer the streak, the higher the pop.
+priv const FIRST_VIRUS: kit.Tune = kit.tune(34, [kit.sliding_part(.Reed, 34, 5, "c5 c5")])
+priv const SECOND_VIRUS: kit.Tune = kit.tune(34, [kit.sliding_part(.Reed, 34, 5, "d5 d5")])
+priv const THIRD_VIRUS: kit.Tune = kit.tune(34, [kit.sliding_part(.Reed, 34, 5, "f5 f5")])
+priv const FOURTH_VIRUS: kit.Tune = kit.tune(34, [kit.sliding_part(.Reed, 35, 5, "g5 g5")])
+priv const FIFTH_VIRUS: kit.Tune = kit.tune(34, [
+    kit.sliding_part(.Reed, 35, 5, "a#5 a#5")
+    kit.part(.Flute, 25, "a#6 -")
+])
+priv const WALL: kit.Tune = kit.tune(24, [kit.part(.Flute, 26, "g4")])
+priv const PLATELET: kit.Tune = kit.tune(30, [kit.sliding_part(.Flute, 62, 7, "f3 c4")])
+priv const CRACK: kit.Tune = kit.tune(28, [
+    kit.part(.Noise, 26, "c7 c6")
+    kit.part(.Square, 14, "c6 g5")
+])
+priv const BURST: kit.Tune = kit.tune(50, [
+    kit.part(.Noise, 46, "c5 c4 c4 c3 c3 -")
+    kit.sliding_part(.Flute, 75, -12, "c4 g3 c3 -")
+])
+priv const HELPER: kit.Tune = kit.tune(46, [kit.part(.Square, 22, "c5 f5 a5 c6 f6 -")])
+priv const LAUNCH: kit.Tune = kit.tune(40, [kit.sliding_part(.Reed, 30, 9, "c4 f4")])
+priv const MISSED: kit.Tune = kit.tune(80, [
+    kit.sliding_part(.Reed, 36, -4, "f4 d#4 c4 g3 -")
+    kit.part(.Noise, 20, "c5 . c4 . c3")
+])
+priv const CLEARED: kit.Tune = kit.tune(80, [
+    kit.part(.Square, 24, "f5 a5 c6 f6 . c6 f6 - - -")
+    kit.part(.Flute, 45, "f3 - c4 - f3 - f4 - - -")
+])
+priv const DRIED_UP: kit.Tune = kit.tune(120, [
+    kit.sliding_part(.Square, 40, -3, "f4 - d#4 - c#4 - c4 - - -")
+    kit.part(.Flute, 45, "f3 - . . a#2 - f2 - - -")
+])
+
+/// A bouncing tune in a major key. The bass hops, and the melody answers it.
+priv const MUSIC: kit.Tune = kit.tune(108, [
+    kit.part(.Square, 11, """
+        f4 . a4 . | c5 . a4 . | a#4 . g4 . | c5 - . . |
+        f4 . a4 . | c5 . f5 . | e5 . c5 . | d5 - . . |
+        d5 . a#4 . | f4 . a#4 . | c5 . a4 . | f4 - . . |
+        g4 . a4 a#4 | c5 . e4 . | f4 - . f4 | f4 . . . |
+        a4 . a4 c5 | . a4 f4 . | a#4 . a#4 d5 | . a#4 g4 . |
+        c5 . c5 e5 | . c5 a#4 . | a4 - c5 - | f5 - . . |
+        d5 . f5 . | d5 a#4 . . | c5 . f5 . | c5 a4 . . |
+        a#4 . a4 . | g4 . e4 . | f4 - . c5 | f5 . . .
+        """)
+    kit.part(.Flute, 38, """
+        f2 . c3 . | f2 . c3 . | g2 . d3 . | c3 . g2 . |
+        f2 . c3 . | f2 . a2 . | c3 . g2 . | d3 . a2 . |
+        a#2 . f3 . | a#2 . f3 . | f2 . c3 . | f2 . c3 . |
+        g2 . d3 . | c3 . g2 . | f2 . c3 . | f2 . . . |
+        f2 . c3 . | f2 . c3 . | a#2 . f3 . | g2 . d3 . |
+        c3 . g2 . | c3 . e3 . | f2 . c3 . | f2 . c3 . |
+        a#2 . f3 . | a#2 . f3 . | f2 . c3 . | f2 . a2 . |
+        g2 . a2 . | a#2 . c3 . | f2 . c3 . | f2 . . .
+        """)
+    kit.part(.Noise, 6, """
+        . . c7 . | . . c7 . | . . c7 . | . . c7 c7 |
+        . . c7 . | . . c7 . | . . c7 . | c7 . c7 . |
+        . . c7 . | . . c7 . | . . c7 . | . . c7 c7 |
+        . . c7 . | . . c7 . | . . c7 . | c7 . c7 . |
+        . . c7 . | . . c7 . | . . c7 . | . . c7 c7 |
+        . . c7 . | . . c7 . | . . c7 . | c7 . c7 . |
+        . . c7 . | . . c7 . | . . c7 . | . . c7 c7 |
+        . . c7 . | . . c7 . | . . c7 . | c7 . c7 .
+        """)
+])

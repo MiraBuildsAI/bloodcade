@@ -1,0 +1,161 @@
+/// Every picture in Platelet, as text. The letters are the colors in `kit/colors.blood`.
+namespace platelet
+
+/// A virus in its four colors, which are only for show.
+priv const VIRUSES: [kit.Picture; 4] = [
+    kit.picture(VIRUS_SHEET)
+    kit.picture(VIRUS_SHEET.replace("b", "d").replace("g", "b"))
+    kit.picture(VIRUS_SHEET.replace("b", "o").replace("g", "y"))
+    kit.picture(VIRUS_SHEET.replace("b", "r").replace("g", "o"))
+]
+priv const VIRUS_COLORS: [u8; 4] = [kit.GREEN, kit.BLUE, kit.GOLD, kit.CORAL]
+/// The color of each row, as a place in the two lists above.
+priv const ROW_COLORS: [u8; 10] = [0, 0, 1, 1, 2, 3, 3, 0, 1, 2]
+
+priv const VIRUS_SHEET: str = """
+    g....g....g
+    .g.ggggg.g.
+    ..ggggggg..
+    .gwwgggwwb.
+    ggwkgggwkgb
+    .ggggggggb.
+    ..ggkkkgb..
+    .g.bbbbb.b.
+    b....b....b
+    """
+
+/// A virus in its shell.
+priv const SHELL_VIRUS: kit.Picture = kit.picture("""
+    ..wwwwwww..
+    .wwwwwwwww.
+    wwpwwwwwpwp
+    wwwwwwwwwwp
+    wkkkkwkkkkp
+    wkgkkwkgkkp
+    wwwwwwwwwwp
+    .wwpwwwpwp.
+    ..ppppppp..
+    """)
+
+/// A swollen virus, about to burst.
+priv const SWOLLEN_VIRUS: kit.Picture = kit.picture("""
+    ..y..yy..y..
+    .yyyyyyyyyy.
+    yywyyyyyyyyo
+    ywyyyyyyyyyo
+    yykyyyyyykyo
+    yyykyyyykyyo
+    yykyyyyyykyo
+    yyyyykkyyyyo
+    .yyyyyyyyoo.
+    ..o..oo..o..
+    """)
+
+/// Hard plaque looks like the wall, because it is as hard as one.
+priv const PLAQUE_BLOCK: kit.Picture = kit.picture("""
+    rrrrrrrrrrrr
+    rmmmmmmmmmmd
+    rmmddmmmmmmd
+    rmmddmmmddmd
+    rmmmmmmmddmd
+    rmmmmmmmmmmd
+    rmmmmddmmmmd
+    rmmmmddmmmmd
+    rmmmmmmmmmmd
+    dddddddddddd
+    """)
+
+/// The hero, without its eyes.
+priv const DROP: kit.Picture = kit.picture("""
+    ..oooo..
+    .opoooo.
+    oppoooor
+    opooooor
+    oooooorr
+    oooooorr
+    .orrrrr.
+    ..rrrr..
+    """)
+
+/// A drop that waits for its turn.
+priv const SPARE: kit.Picture = kit.picture("""
+    ..r..
+    .rrr.
+    rorrr
+    rorrr
+    rrrrr
+    .rrr.
+    """)
+
+// The helpers, each in its bubble. The signs differ, not only the colors.
+priv const WIDE_HELPER: kit.Picture = kit.picture("""
+    ..wwwwwwww..
+    .wggggggggw.
+    wggggggggggw
+    wggkggggkggw
+    wgkkkkkkkkgw
+    wgkkkkkkkkgw
+    wggkggggkggw
+    wggggggggggw
+    .wggggggggw.
+    ..wwwwwwww..
+    """)
+priv const TWIN_HELPER: kit.Picture = kit.picture("""
+    ..wwwwwwww..
+    .wrrrrrrrrw.
+    wrrrrrrrrrrw
+    wrwwrrrwwrrw
+    wwwwwrwwwwrw
+    wwwwwrwwwwrw
+    wrwwrrrwwrrw
+    wrrrrrrrrrrw
+    .wrrrrrrrrw.
+    ..wwwwwwww..
+    """)
+priv const STICKY_HELPER: kit.Picture = kit.picture("""
+    ..wwwwwwww..
+    .wyyyyyyyyw.
+    wyyyyyyyyyyw
+    wykkkkkkkkyw
+    wykkkkkkkkyw
+    wyykkykykyyw
+    wyykyykykyyw
+    wyyyyykyyyyw
+    .wyyyyyyyyw.
+    ..wwwwwwww..
+    """)
+priv const SLOW_HELPER: kit.Picture = kit.picture("""
+    ..wwwwwwww..
+    .wbbbbbbbbw.
+    wbbkkkkkkbbw
+    wbbbbbbkbbbw
+    wbbbbbkbbbbw
+    wbbbbkbbbbbw
+    wbbbkbbbbbbw
+    wbbkkkkkkbbw
+    .wbbbbbbbbw.
+    ..wwwwwwww..
+    """)
+
+/// One piece of the vessel's wall, for the left side.
+priv const WALL_SIDE: kit.Picture = kit.picture("""
+    dmmmr.
+    dmmmr.
+    dmmmmr
+    dmrmmr
+    dmmmmr
+    dmmmmr
+    dmmmr.
+    dmmmr.
+    """)
+
+priv const WALL_TOP: kit.Picture = kit.picture("""
+    dddddddd
+    mmmmmmmm
+    mmmmmmmm
+    mmrmmmmm
+    mmmmmmmm
+    mmmmmmmm
+    rmmmmmmr
+    .rrrrrr.
+    """)

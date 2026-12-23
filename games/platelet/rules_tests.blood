@@ -1,0 +1,450 @@
+namespace platelet
+
+/// How a test plays.
+@derive(Copy)
+priv enum Player {
+    /// Presses anything at any time, and drags wildly.
+    Wild
+    /// Plays like the robot, but now and then it does something else for a while.
+    Clumsy
+    /// Goes on for ever.
+    Careful
+}
+
+/// The buttons and the drag of the next step.
+priv fn play(player: Player, game: Game, last: (u8, i8), step: u64, mut random: std.rand.Rng) -> (u8, i8) {
+    let wild: (u8, i8) = (last.0, 0)
+    if random.below(8) == 0 {
+        let drag = if random.below(3) == 0 { random.below(127).to_i32() - 63 } else { 0 }
+        wild = (random.next().to_u8() & kit.GAME_BUTTONS, drag.to_i8())
+    }
+    match player {
+        .Careful => (robot_buttons(game), robot_drag(game))
+        .Wild => wild
+        .Clumsy => if step / 50 % 15 == 14 { wild } else { (robot_buttons(game), robot_drag(game)) }
+    }
+}
+
+/// Whether two ranges share something.
+priv fn meet(a: i32, a_size: i32, b: i32, b_size: i32) -> bool { a < b + b_size && b < a + a_size }
+
+/// What must be true after every step, whatever happens: a drop is never inside anything, never
+/// leaves the vessel but at the bottom, always moves, and never further than its speed.
+priv fn check_drops(before: [Drop; 3], game: Game) {
+    for i in 0..MOST_DROPS {
+        let drop = game.drops[i]
+        if drop.flight is .Gone { continue }
+        let (left, top) = (drop.x - HALF, drop.y - HALF)
+        assert left >= LEFT * PIXEL && left + 2 * HALF <= RIGHT * PIXEL && top >= TOP * PIXEL
+        assert !(meet(left, 2 * HALF, game.platelet - game.reach(), 2 * game.reach())
+            && meet(top, 2 * HALF, PLATELET_TOP * PIXEL, PLATELET_HEIGHT * PIXEL))
+        for at in 0..CELL_COUNT {
+            if game.places[at] == FREE { continue }
+            let (x, y) = middle_of(at)
+            assert !(meet(left, 2 * HALF, (x - 6) * PIXEL, 12 * PIXEL) && meet(top, 2 * HALF, (y - 5) * PIXEL, 10 * PIXEL))
+        }
+        if !(drop.flight is .Flying && before[i].flight is .Flying) { continue }
+        let (dx, dy) = ((drop.x - before[i].x).abs(), (drop.y - before[i].y).abs())
+        // In a corner it can be back at the same place after one step, but then it flies the other way.
+        let has_turned = drop.is_right != before[i].is_right && drop.is_down != before[i].is_down
+        assert dx != 0 || dy != 0 || has_turned
+        assert dx <= TOP_SPEED && dy <= TOP_SPEED + PLATELET_HEIGHT * PIXEL + 2 * HALF
+    }
+}
+
+/// Plays one game next to the slow model and gives the game as it was in the end.
+priv fn play_beside_model(player: Player, seed: u64, max_steps: u64) -> kit.Round<Game> {
+    let random = std.rand.seeded(seed)
+    let round: kit.Round<Game> = kit.start_round(seed.to_u32())
+    let model = new_model(seed.to_u32())
+    // The page lets only one button go down in a step, so every player goes through it too.
+    let buttons = kit.Buttons.new()
+    let input: (u8, i8) = (0, 0)
+    let held: u8 = 0
+    let score: u32 = 0
+    for step in 0..max_steps {
+        input = play(player, round.game(), input, step, mut random)
+        buttons.set(.Keyboard, input.0)
+        let down = buttons.take_step() & kit.GAME_BUTTONS
+        let before = round.game().drops
+        round.step(down, input.1)
+        advance_model(mut model, down, down & ~held, input.1.to_i32())
+        held = down
+        check_model(model, round.game(), round.stage())
+        check_drops(before, round.game())
+        if model.score != score || step % 64 == 0 {
+            score = model.score
+            check_model_viruses(model, round.game())
+        }
+        if round.stage().is_over() { break }
+    }
+    check_model_viruses(model, round.game())
+    round
+}
+
+test "wild players: every step is what the slow rules say" (seed: u64) {
+    let most: u32 = 0
+    for i in 0..40 {
+        let round = play_beside_model(.Wild, seed * 100_000 + i, 20_000)
+        assert round.stage().is_over()
+        most = std.num.max(most, round.stage().score)
+    }
+    assert most > 200
+}
+
+test "clumsy players: every step is what the slow rules say" (seed: u64) {
+    let most: u32 = 0
+    for i in 0..4 {
+        let round = play_beside_model(.Clumsy, seed * 100_000 + i, 12_000)
+        most = std.num.max(most, round.game().level())
+    }
+    assert most > 1
+}
+
+test "a careful robot clears every level, and goes on after the last one" {
+    let round = play_beside_model(.Careful, 1, 50_000)
+    assert round.game().level() > LEVEL_COUNT.to_u32()
+    assert !round.stage().is_over()
+}
+
+// ---- One rule at a time ----
+
+priv fn step(mut game: Game, mut stage: kit.Stage, held: u8, pressed: u8 = 0, drag: i8 = 0) {
+    game.advance(kit.Input { held: held | pressed, pressed, drag }, mut stage)
+}
+
+/// A vessel with these rows of viruses, and no drop yet.
+priv fn game_with(rows: Vec<str>) -> (Game, kit.Stage) {
+    let game = new_game(1)
+    game.places = [FREE; 110]
+    game.left = 0
+    game.drops = [NO_DROP; 3]
+    for row in 0..rows.len() {
+        for column in 0..COLUMNS {
+            let place = match rows[row].byte(column) { 'o' => VIRUS, 'O' => SHELL, '*' => SWOLLEN, '#' => PLAQUE, _ => FREE }
+            game.places[row * COLUMNS + column] = place
+            if place != FREE && place != PLAQUE { game.left += 1 }
+        }
+    }
+    (game, kit.Stage.new(1))
+}
+
+/// A drop in the air, at a place in pixels.
+priv fn flying(x: i32, y: i32, slant: i32, is_right: bool, is_down: bool) -> Drop {
+    Drop { flight: .Flying, x: x * PIXEL, y: y * PIXEL, slant, is_right, is_down }
+}
+
+/// The places as text, to compare with a drawing.
+priv fn read_back(game: Game, rows: u64) -> Vec<str> {
+    let lines: Vec<str> = []
+    for row in 0..rows {
+        let line: str = ""
+        for column in 0..COLUMNS {
+            line.push(match game.places[row * COLUMNS + column] { VIRUS => "o", SHELL => "O", SWOLLEN => "*", PLAQUE => "#", _ => "." })
+        }
+        lines.push(line)
+    }
+    lines
+}
+
+/// Keeps something alive far away, so that the level doesn't end.
+priv const LAST_ONE: str = "o.........."
+
+test "where the drop meets the platelet decides where it flies" {
+    let before: i32 = -1
+    for offset in 0i32..=16 {
+        for is_right in [true, false] {
+            let (game, stage) = game_with([LAST_ONE])
+            let side: i32 = if is_right { 1 } else { -1 }
+            game.drops[0] = flying(72 + side * offset, 170, 0, !is_right, true)
+            game.drops[0].slant = 0
+            for _ in 0..3 { if game.drops[0].is_down { step(mut game, mut stage, 0) } }
+            let drop = game.drops[0]
+            assert !drop.is_down
+            // It flies to the side on which it was met, and further aside near an end.
+            if offset > 1 { assert drop.is_right == is_right }
+            if is_right {
+                assert drop.slant >= before && drop.slant - before <= 1 + before.abs()
+                before = drop.slant
+            }
+        }
+    }
+    assert before == SLANT_COUNT - 1
+}
+
+test "a drop never gets through a wall of plaque, or between two corners, at any speed" {
+    // Only corners touch in the middle, and there is no other way down or up.
+    let walls: Vec<str> = [
+        "#.#.#.#.#.#"
+        ".#.#.#.#.#."
+    ]
+    for start in 0i32..34 {
+        for slant in 0..SLANT_COUNT {
+            for fast in 0i32..4 {
+                let (game, stage) = game_with(walls)
+                game.touches = 0
+                game.level = (fast * 7).to_u32()
+                game.left = 1
+                // Below the wall, on its way up. It must never be above it.
+                game.drops[0] = flying(20 + start * 3, 70, slant, start % 2 == 0, false)
+                game.drops[0].x += start * 37 + slant * 11 + fast * 5
+                for _ in 0..90 {
+                    let before = game.drops
+                    game.drops[1] = NO_DROP
+                    if game.drops[0].flight is .Gone { break }
+                    step(mut game, mut stage, 0)
+                    check_drops(before, game)
+                    assert game.drops[0].y > (VIRUS_TOP + 3) * PIXEL
+                }
+            }
+        }
+    }
+}
+
+test "every slant and speed moves less than a pixel at a time" {
+    for (across, along) in SLANTS {
+        // The two together are always the same speed.
+        assert (across * across + along * along - 1024 * 1024).abs() < 1200
+        assert across >= 160 && along >= 480
+        for speed in 1i32..=TOP_SPEED {
+            let parts = speed / PIXEL + 1
+            for way in [speed * across / 1024, speed * along / 1024] {
+                let sum: i32 = 0
+                for part in 0..parts {
+                    let length = part_of(way, part, parts)
+                    assert length >= 0 && length < PIXEL
+                    sum += length
+                }
+                assert sum == way
+            }
+        }
+    }
+}
+
+test "a drop turns up and down at a virus above it, and sideways at one beside it" {
+    let (game, stage) = game_with(["o....o....."])
+    game.drops[0] = flying(72, 48, 0, true, false)
+    while game.left == 2 { step(mut game, mut stage, 0) }
+    assert game.drops[0].is_down && game.drops[0].is_right
+    assert read_back(game, 1) == [LAST_ONE]
+    let (other, other_stage) = game_with(["o....o....."])
+    other.drops[0] = flying(58, 37, 9, true, false)
+    while other.left == 2 { step(mut other, mut other_stage, 0) }
+    assert !other.drops[0].is_right && !other.drops[0].is_down
+}
+
+test "of two viruses the drop hits the one it covers more" {
+    for x in 67i32..=77 {
+        if x == 72 { continue }
+        let (game, stage) = game_with(["....ooo...."])
+        game.drops[0] = flying(x + 6, 46, 0, x % 2 == 0, false)
+        while game.left == 3 { step(mut game, mut stage, 0) }
+        let hit = game.drops[0].x
+        // Column 5 is between 66 and 78.
+        let column = (hit / PIXEL - LEFT) / VIRUS_WIDTH
+        assert game.places[column.to_u64()] == FREE
+    }
+}
+
+test "a shell needs two hits, plaque never breaks, and a streak is worth more" {
+    let (game, stage) = game_with(["O.#.o.....o"])
+    for expected in [(0u32, "o.#.o.....o"), (10, "..#.o.....o")] {
+        game.drops[0] = flying(12, 46, 0, true, false)
+        while !game.drops[0].is_down { step(mut game, mut stage, 0) }
+        assert stage.score == expected.0 && read_back(game, 1) == [expected.1.clone()]
+    }
+    game.drops[0] = flying(36, 46, 0, true, false)
+    while !game.drops[0].is_down { step(mut game, mut stage, 0) }
+    assert stage.score == 10 && read_back(game, 1) == ["..#.o.....o"]
+    // The second virus without touching the platelet.
+    game.drops[0] = flying(60, 46, 0, true, false)
+    while !game.drops[0].is_down { step(mut game, mut stage, 0) }
+    assert stage.score == 30 && game.streak == 2
+    // The platelet ends the streak.
+    game.drops[0] = flying(72, 168, 0, true, true)
+    while game.drops[0].is_down { step(mut game, mut stage, 0) }
+    assert game.streak == 0
+}
+
+test "a swollen virus takes its neighbours along, and others like it" {
+    let (game, stage) = game_with([
+        "ooooo......"
+        "oO*Oo..ooo."
+        "oo#*o..o*o."
+        "ooooo..ooo."
+        "o.........."
+    ])
+    game.until_helper = 1000
+    // The first one bursts, the one at its corner too, but not the one further away.
+    burst(mut game, COLUMNS + 2, mut stage)
+    assert read_back(game, 5) == [
+        "o...o......"
+        "oo.....ooo."
+        "o.#....o*o."
+        "oo.....ooo."
+        "o.........."
+    ]
+}
+
+test "each helper does what it should" {
+    let (game, stage) = game_with([LAST_ONE])
+    game.drops[0] = flying(72, 100, 0, true, false)
+    assert game.reach() == NORMAL_HALF
+    use_helper(mut game, .Wide)
+    assert game.reach() == WIDE_HALF
+    let speed = game.speed()
+    use_helper(mut game, .Slow)
+    assert game.speed() == speed * 2 / 3
+    use_helper(mut game, .Twin)
+    assert game.drops[1] == Drop { is_right: false, ..game.drops[0] }
+    use_helper(mut game, .Twin)
+    use_helper(mut game, .Twin)
+    assert game.drops[2].flight is .Flying
+    // Sticky: the drop stays where it landed, moves with the platelet, and leaves when told.
+    use_helper(mut game, .Sticky)
+    game.drops = [NO_DROP; 3]
+    game.drops[0] = flying(77, 168, 0, true, true)
+    for _ in 0..4 { step(mut game, mut stage, 0) }
+    assert game.drops[0].flight is .Held(_)
+    let x = game.drops[0].x
+    step(mut game, mut stage, 0, 0, 10)
+    assert game.drops[0].x == x + 10 * PIXEL
+    step(mut game, mut stage, 0, kit.FIRE)
+    assert game.drops[0].flight is .Flying && game.drops[0].is_right
+    // They all end by themselves.
+    for _ in 0..WIDE_STEPS {
+        game.drops[0] = flying(72, 100, 0, true, false)
+        step(mut game, mut stage, 0)
+    }
+    assert game.reach() == NORMAL_HALF && game.sticky == 0 && game.slow == 0
+}
+
+test "a helper falls, and the platelet has to be there" {
+    for is_there in [true, false] {
+        let (game, stage) = game_with([LAST_ONE])
+        game.drops[0] = flying(72, 100, 0, true, false)
+        game.helpers[0] = FallingHelper { helper: .Slow, is_there: true, x: 72 * PIXEL, y: 60 * PIXEL }
+        if !is_there { game.platelet = 110 * PIXEL }
+        while game.helpers[0].is_there {
+            game.drops[0] = flying(72, 100, 0, true, false)
+            step(mut game, mut stage, 0)
+        }
+        assert (game.slow > 0) == is_there && stage.score == (if is_there { HELPER_POINTS } else { 0 })
+    }
+}
+
+test "keys speed the platelet up, a finger moves it as far as it goes, and walls stop it" {
+    let (game, stage) = game_with([LAST_ONE])
+    game.drops[0] = flying(72, 100, 0, true, false)
+    step(mut game, mut stage, kit.LEFT)
+    assert game.platelet == 72 * PIXEL - FIRST_PUSH
+    let last = game.platelet
+    let way = FIRST_PUSH
+    for _ in 0..12 {
+        step(mut game, mut stage, kit.LEFT)
+        assert last - game.platelet >= way
+        way = last - game.platelet
+        last = game.platelet
+    }
+    for _ in 0..40 {
+        game.drops[0] = flying(72, 100, 0, true, false)
+        step(mut game, mut stage, kit.LEFT)
+    }
+    assert game.platelet == LEFT * PIXEL + NORMAL_HALF
+    step(mut game, mut stage, 0, 0, 20)
+    assert game.platelet == (LEFT + 20) * PIXEL + NORMAL_HALF
+    step(mut game, mut stage, kit.LEFT | kit.RIGHT)
+    assert game.platelet == (LEFT + 20) * PIXEL + NORMAL_HALF
+    for _ in 0..3 { step(mut game, mut stage, 0, 0, 63) }
+    assert game.platelet == RIGHT * PIXEL - NORMAL_HALF
+}
+
+test "a platelet that comes from the side still saves the drop, even past it" {
+    let (game, stage) = game_with([LAST_ONE])
+    game.platelet = 40 * PIXEL
+    game.drops[0] = flying(80, 176, 0, true, true)
+    step(mut game, mut stage, 0, 0, 63)
+    assert !game.drops[0].is_down && game.drops[0].y < PLATELET_TOP * PIXEL
+}
+
+test "a drop that flies the same way for ever is nudged out of it" {
+    // Between two walls of plaque, where the platelet never touches it.
+    let (game, stage) = game_with([
+        "o.........."
+        "###########"
+        "..........."
+        "..........."
+        "###########"
+    ])
+    game.drops[0] = flying(72, 62, 3, true, true)
+    let slants: [bool; 10] = [false; 10]
+    for steps in 0u32..6000 {
+        step(mut game, mut stage, 0)
+        if steps < QUIET_STEPS - 1 { assert game.drops[0].slant == 3 }
+        slants[game.drops[0].slant.to_u64()] = true
+    }
+    for was_there in slants { assert was_there }
+}
+
+test "nobody has to press anything: the drop leaves by itself, and the game ends" {
+    let round: kit.Round<Game> = kit.start_round(1)
+    let steps: u32 = 0
+    while !round.stage().is_over() {
+        round.step(0)
+        steps += 1
+        if steps == HOLD_STEPS - 1 { assert round.game().drop(0).flight is .Held(_) }
+        if steps == HOLD_STEPS { assert round.game().drop(0).flight is .Flying }
+    }
+    assert steps < 10_000 && round.stage().outcome() is .Lost
+}
+
+test "every virus of every level can be reached from below" {
+    for level in 0..LEVEL_COUNT {
+        // Plaque stands in the way. The drop needs one free place to get through.
+        let is_open: [bool; 110] = [false; 110]
+        let has_grown = true
+        while has_grown {
+            has_grown = false
+            for at in 0..CELL_COUNT {
+                if is_open[at] || LEVELS[level][at] == PLAQUE { continue }
+                let (column, row) = (at % COLUMNS, at / COLUMNS)
+                is_open[at] = row == ROWS - 1 || is_open[at + COLUMNS] || (row > 0 && is_open[at - COLUMNS])
+                    || (column > 0 && is_open[at - 1]) || (column + 1 < COLUMNS && is_open[at + 1])
+                if is_open[at] { has_grown = true }
+            }
+        }
+        let count: u32 = 0
+        for at in 0..CELL_COUNT {
+            if LEVELS[level][at] == FREE || LEVELS[level][at] == PLAQUE { continue }
+            assert is_open[at]
+            count += 1
+        }
+        assert count >= 20
+    }
+}
+
+test "a cleared level gives points, a drop, and the next level" {
+    let (game, stage) = game_with([".....o....."])
+    game.level = 9
+    game.drops[0] = flying(72, 48, 0, true, false)
+    while game.phase is .Playing { step(mut game, mut stage, 0) }
+    assert game.phase is .Cleared && stage.score == VIRUS_POINTS + LEVEL_POINTS && game.spares == FIRST_SPARES
+    for _ in 0..CLEARED_STEPS { step(mut game, mut stage, 0) }
+    assert game.phase is .Playing && game.level == 10 && game.spares == MOST_SPARES
+    // After the last level the first one comes again, with shells.
+    for at in 0..CELL_COUNT { assert (game.places[at] == SHELL) == (LEVELS[0][at] == VIRUS) }
+}
+
+test "the drop gets faster with each level and touch, up to its top speed" {
+    let game = new_game(1)
+    let before: i32 = 0
+    for level in 0u32..60 {
+        game.level = level
+        game.touches = 0
+        assert game.speed() >= before
+        before = game.speed()
+        game.touches = MOST_TOUCHES
+        assert game.speed() > before || before == TOP_SPEED
+    }
+    assert before == TOP_SPEED
+}

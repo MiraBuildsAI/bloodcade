@@ -1,0 +1,147 @@
+/// The levels of Platelet, as text. Each letter is one place in the vessel:
+///
+/// - `o` is a virus,
+/// - `O` is a virus in a shell, which it loses first,
+/// - `*` is a swollen virus that bursts and takes its neighbours along,
+/// - `#` is hard plaque, which never breaks and doesn't have to.
+///
+/// A row is 11 places wide, and a level has at most 10 rows. A wrong letter or an uneven row stops
+/// the build.
+namespace platelet
+
+pub const COLUMNS: u64 = 11
+pub const ROWS: u64 = 10
+priv const CELL_COUNT: u64 = 110
+pub const LEVEL_COUNT: u64 = 10
+
+priv struct Level { name: str, rows: str }
+
+priv const LEVEL_TEXTS: [Level; 10] = [
+    Level { name: "SNIFFLES", rows: """
+        ...........
+        .ooooooooo.
+        .ooooooooo.
+        .ooooooooo.
+        """ }
+    Level { name: "HEARTACHE", rows: """
+        ..oo...oo..
+        .oooo.oooo.
+        ooooooooooo
+        ooooo*ooooo
+        .ooooooooo.
+        ..ooooooo..
+        ...ooooo...
+        ....ooo....
+        .....o.....
+        """ }
+    Level { name: "RASH", rows: """
+        o.o.o.o.o.o
+        .o.o.o.o.o.
+        o.o.*.*.o.o
+        .o.o.o.o.o.
+        O.O.O.O.O.O
+        """ }
+    Level { name: "BAD CELL", rows: """
+        ...ooooo...
+        ..o.....o..
+        .o..OOO..o.
+        .o..O*O..o.
+        .o..OOO..o.
+        ..o.....o..
+        ...ooooo...
+        """ }
+    Level { name: "NARROWS", rows: """
+        ooooooooooo
+        ##..ooo..##
+        ooooooooooo
+        .##.o*o.##.
+        ooooooooooo
+        ..##ooo##..
+        """ }
+    Level { name: "HELIX", rows: """
+        O....o....O
+        .O..o.o..O.
+        ..oO...Oo..
+        ..oO...Oo..
+        .o..O.O..o.
+        o....*....o
+        .o..O.O..o.
+        ..oO...Oo..
+        """ }
+    Level { name: "SHOWERS", rows: """
+        o.O.o.o.O.o
+        o.O.o.o.O.o
+        o.O.*.*.O.o
+        o.o.o.o.o.o
+        o.o.o.o.o.o
+        ..o.....o..
+        ..o.....o..
+        """ }
+    Level { name: "BIG ONE", rows: """
+        o....o....o
+        .o..ooo..o.
+        ...ooooo...
+        ..oO*o*Oo..
+        ooooooooooo
+        ..oooOooo..
+        ...ooooo...
+        .o..ooo..o.
+        o....o....o
+        """ }
+    Level { name: "HOLED UP", rows: """
+        o#.......#o
+        o#.OOOOO.#o
+        o#.O***O.#o
+        o#.OOOOO.#o
+        o#.......#o
+        o####.####o
+        ...........
+        .ooooooooo.
+        """ }
+    Level { name: "FEVER", rows: """
+        OOOOOOOOOOO
+        O*OOO*OOO*O
+        OOOOOOOOOOO
+        .o.o.o.o.o.
+        #.#.....#.#
+        ooooooooooo
+        .ooooooooo.
+        """ }
+]
+
+// What can be in a place.
+priv const FREE: u8 = 0
+priv const VIRUS: u8 = 1
+priv const SHELL: u8 = 2
+priv const SWOLLEN: u8 = 3
+priv const PLAQUE: u8 = 4
+
+/// The levels ready to play, place by place.
+priv const LEVELS: [[u8; 110]; 10] = read_levels()
+
+priv fn read_levels() -> [[u8; 110]; 10] {
+    let levels: [[u8; 110]; 10] = [[FREE; 110]; 10]
+    for level in 0..LEVEL_COUNT {
+        let row: u64 = 0
+        for line in LEVEL_TEXTS[level].rows.lines() {
+            let places = line.trim()
+            levels_are_readable(row < ROWS && places.len() == COLUMNS)
+            for column in 0..COLUMNS {
+                levels[level][row * COLUMNS + column] = match places.byte(column) {
+                    'o' => VIRUS
+                    'O' => SHELL
+                    '*' => SWOLLEN
+                    '#' => PLAQUE
+                    mark => {
+                        levels_are_readable(mark == '.')
+                        FREE
+                    }
+                }
+            }
+            row += 1
+        }
+    }
+    levels
+}
+
+priv fn levels_are_readable(ok: bool) requires ok {}

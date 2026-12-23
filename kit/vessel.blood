@@ -24,3 +24,13 @@ pub fn Screen.score_line(mut screen: Screen, icon: Picture, score: u32, best: u3
     let text = "BEST ${std.num.max(best, score)}"
     screen.text(text, WIDTH - 4 - text_width(text), 4, CORAL)
 }
+
+/// A few words in a dark box, around the middle at `x`.
+pub fn Screen.sign(mut screen: Screen, text: str, x: i32, y: i32) {
+    let width = text_width(text) + 12
+    let left = x - width / 2
+    screen.rect(INK, left, y, width, 19)
+    screen.rect(RED, left, y, width, 1)
+    screen.rect(RED, left, y + 18, width, 1)
+    screen.text(text, left + 6, y + 6, BONE)
+}

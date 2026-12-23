@@ -1,0 +1,196 @@
+/// How Platelet looks. Nothing here changes the game.
+namespace platelet
+
+/// The middle of the vessel.
+priv const MIDDLE: i32 = 72
+/// How long the name of a level shows.
+priv const NAME_STEPS: u32 = 110
+
+priv fn draw_game(game: Game, stage: kit.Stage, view: kit.View, mut screen: kit.Screen) {
+    screen.flow(if view.is_calm { 0 } else { game.age }, LEFT, TOP, RIGHT - LEFT, BOTTOM - TOP)
+    draw_wall(mut screen)
+    game.draw_viruses(mut screen)
+    for falling in game.helpers {
+        if falling.is_there { screen.picture(picture_of(falling.helper), falling.x / PIXEL - 6, falling.y / PIXEL - 5) }
+    }
+    game.draw_platelet(mut screen)
+    for drop in game.drops {
+        if drop.flight is .Gone { continue }
+        draw_drop(drop.x / PIXEL, drop.y / PIXEL, drop.is_right, drop.is_down, drop.flight is .Flying, mut screen)
+    }
+    screen.rect(kit.INK, 0, 0, kit.WIDTH, kit.BAR_HEIGHT)
+    screen.score_line(SPARE, stage.score, view.best)
+    for i in 0..game.spares { screen.picture(SPARE, 57 + i.to_i32() * 7, 5) }
+    game.draw_words(mut screen)
+}
+
+priv fn Game.draw_words(game: Game, mut screen: kit.Screen) {
+    let is_waiting = game.drops[0].flight is .Held(_) && game.time < NAME_STEPS
+    if game.phase is .Cleared && game.time > 20 { screen.sign("ALL CLEAR", MIDDLE, 92) }
+    if game.phase is .Ending && game.time > 24 { screen.sign("DRIED UP", MIDDLE, 92) }
+    if game.phase is .Playing && is_waiting {
+        let number = game.level + 1
+        screen.sign("LEVEL $number", MIDDLE, 118)
+        screen.text_centered(LEVEL_TEXTS[game.level.to_u64() % LEVEL_COUNT].name, 142, kit.CORAL)
+    }
+}
+
+/// The vessel's wall, on three sides. It is cut open at the bottom.
+priv fn draw_wall(mut screen: kit.Screen) {
+    for i in 0i32..18 { screen.picture(WALL_TOP, i * 8, kit.BAR_HEIGHT) }
+    for i in 0i32..21 {
+        screen.picture(WALL_SIDE, 0, TOP + i * 8)
+        screen.picture_flipped(WALL_SIDE, RIGHT, TOP + i * 8, .Sideways)
+    }
+}
+
+priv fn Game.draw_viruses(game: Game, mut screen: kit.Screen) {
+    for at in 0..CELL_COUNT {
+        if game.places[at] == FREE { continue }
+        let (x, y) = middle_of(at)
+        // Now and then one of them blinks, and the swollen ones tremble.
+        let is_blinking = (game.age / 8 + at.to_u32() * 37) % 64 == 0
+        draw_place(game.places[at], ROW_COLORS[at / COLUMNS].to_u64(), x, y, is_blinking, mut screen)
+        if game.places[at] == SWOLLEN && game.age / 6 % 8 == 0 { screen.rect(kit.BONE, x - 4, y - 3, 3, 2) }
+    }
+}
+
+/// Draws what is in a place, around its middle. A plain virus has one of four colors.
+priv fn draw_place(place: u8, color: u64, x: i32, y: i32, is_blinking: bool, mut screen: kit.Screen) {
+    match place {
+        SHELL => screen.picture(SHELL_VIRUS, x - 5, y - 4)
+        SWOLLEN => screen.picture(SWOLLEN_VIRUS, x - 6, y - 5)
+        PLAQUE => screen.picture(PLAQUE_BLOCK, x - 6, y - 5)
+        _ => {
+            screen.picture(VIRUSES[color], x - 5, y - 4)
+            if is_blinking {
+                screen.rect(VIRUS_COLORS[color], x - 3, y - 1, 7, 1)
+                screen.rect(kit.INK, x - 3, y, 2, 1)
+                screen.rect(kit.INK, x + 2, y, 2, 1)
+            }
+        }
+    }
+}
+
+priv fn picture_of(helper: Helper) -> kit.Picture {
+    match helper {
+        .Wide => WIDE_HELPER.clone()
+        .Twin => TWIN_HELPER.clone()
+        .Sticky => STICKY_HELPER.clone()
+        .Slow => SLOW_HELPER.clone()
+    }
+}
+
+/// The hero around its middle, looking where it goes. Its tip trails behind.
+priv fn draw_drop(x: i32, y: i32, is_right: bool, is_down: bool, is_flying: bool, mut screen: kit.Screen) {
+    let side: i32 = if is_right { 1 } else { -1 }
+    let along: i32 = if is_down { 1 } else { -1 }
+    if is_flying {
+        screen.rect(kit.RED, x - side * 8 - 1, y - along * 9 - 1, 1, 1)
+        screen.rect(kit.RED, x - side * 6 - 1, y - along * 7 - 1, 2, 2)
+        screen.rect(kit.RED, x - side * 3 - 2, y - along * 4 - 2, 4, 4)
+    } else {
+        screen.rect(kit.RED, x - 1, y - 6, 2, 3)
+    }
+    screen.picture(DROP, x - 4, y - 4)
+    let first = if is_right { x - 1 } else { x - 3 }
+    let top = if is_down && is_flying { y } else { y - 2 }
+    for eye in [first, first + 3] {
+        screen.rect(kit.BONE, eye, top, 2, 2)
+        screen.dot(kit.INK, if is_right { eye + 1 } else { eye }, if is_down && is_flying { top + 1 } else { top })
+    }
+}
+
+/// The platelet. It dips when a drop lands, and its eyes follow the first drop.
+priv fn Game.draw_platelet(game: Game, mut screen: kit.Screen) {
+    let is_ending = game.phase is .Ending
+    let dip: i32 = if game.since_touch < 5 { 1 } else { 0 }
+    let look = std.num.clamp((game.drops[0].x - game.platelet) / (24 * PIXEL), -1, 1)
+    // A stretched platelet shrinks back while the last second blinks.
+    let is_wide = game.wide > 60 || game.wide / 6 % 2 == 1
+    draw_platelet_at(game.platelet / PIXEL, PLATELET_TOP + dip, if is_wide { WIDE_HALF / PIXEL } else { NORMAL_HALF / PIXEL }, look, is_ending, mut screen)
+    let is_sticky = game.sticky > 60 || game.sticky / 6 % 2 == 1
+    if !is_sticky { return }
+    let reach = game.reach() / PIXEL
+    let left = game.platelet / PIXEL - reach
+    screen.rect(kit.GOLD, left + 2, PLATELET_TOP - 1 + dip, reach * 2 - 4, 2)
+    for i in 0..reach / 4 { screen.rect(kit.GOLD, left + 4 + i * 8, PLATELET_TOP + 1 + dip, 2, 2 + i % 2) }
+}
+
+priv fn draw_platelet_at(x: i32, y: i32, half: i32, look: i32, is_sad: bool, mut screen: kit.Screen) {
+    let left = x - half
+    let width = half * 2
+    // Its little arms.
+    screen.rect(kit.CORAL, left, y + 2, width, 3)
+    for arm in [left + 3, left + width - 5] { screen.rect(kit.CORAL, arm, y + 6, 2, 2) }
+    screen.rect(kit.PEACH, left + 1, y + 1, width - 2, 5)
+    screen.rect(kit.BONE, left + 2, y, width - 4, 2)
+    screen.rect(kit.CORAL, left + 2, y + 6, width - 4, 1)
+    for eye in [x - 5, x + 3] {
+        if is_sad {
+            screen.rect(kit.INK, eye, y + 4, 2, 1)
+        } else {
+            screen.rect(kit.INK, eye + look, y + 2, 2, 3)
+            screen.dot(kit.BONE, eye + look, y + 2)
+        }
+    }
+    screen.rect(kit.INK, x - 1, y + 5, 2, 1)
+}
+
+// The menu's picture: the drop flies between the platelet and the viruses and knocks one out each
+// time it is up there.
+priv const COVER_STEPS: u32 = 256
+priv const COVER_BOUNCE: u32 = 32
+
+/// Where the drop is in the menu's picture. It goes from one side to the other and back.
+priv fn cover_x(time: u32) -> i32 {
+    let way = (time % COVER_STEPS).to_i32()
+    14 + (if way < 128 { way } else { 256 - way }) * 116 / 128
+}
+
+priv fn draw_cover(tick: u32, mut screen: kit.Screen) {
+    let time = tick % COVER_STEPS
+    screen.clear(kit.INK)
+    screen.flow(tick, 0, 0, kit.WIDTH, 96)
+    // At the start, the viruses come down from above.
+    let above: i32 = if time < 12 { (time.to_i32() - 12) * 4 } else { 0 }
+    for row in 0u32..3 {
+        for column in 0u32..12 {
+            let is_swollen = row == 1 && (column == 3 || column == 8)
+            let (x, y) = (column.to_i32() * 12 + 6, 9 + row.to_i32() * 11 + above)
+            let since = cover_hit(row, column, time)
+            if since == 0 {
+                let place = if is_swollen { SWOLLEN } else if row == 0 { SHELL } else { VIRUS }
+                draw_place(place, if row == 1 { 1 } else { 0 }, x, y, false, mut screen)
+            } else if since < 10 {
+                let size = 3 + since.to_i32()
+                for side in [0 - size, size] {
+                    screen.rect(kit.BONE, x + side, y - 1, 2, 2)
+                    screen.rect(kit.PEACH, x - 1, y + side, 2, 2)
+                    screen.rect(kit.GOLD, x + side * 2 / 3, y + side * 2 / 3, 2, 2)
+                    screen.rect(kit.GOLD, x + side * 2 / 3, y - side * 2 / 3, 2, 2)
+                }
+            }
+        }
+    }
+    let beat = time % COVER_BOUNCE
+    let is_down = beat >= COVER_BOUNCE / 2
+    let height = if is_down { COVER_BOUNCE - beat } else { beat }.to_i32()
+    let x = cover_x(time)
+    // The platelet is on its way to where the drop comes down next.
+    let landing = cover_x((time / COVER_BOUNCE + 1) * COVER_BOUNCE)
+    let start = cover_x(time / COVER_BOUNCE * COVER_BOUNCE)
+    let platelet = start + (landing - start) * std.num.min(beat.to_i32(), 26) / 26
+    draw_platelet_at(platelet, 82 + (if beat < 4 && tick > 4 { 1 } else { 0 }), 17, if x > platelet { 1 } else { -1 }, false, mut screen)
+    draw_drop(x, 78 - height * 34 / 16, time < 128, is_down, true, mut screen)
+}
+
+/// How long ago the drop has knocked out this virus in the menu's picture, or 0.
+priv fn cover_hit(row: u32, column: u32, time: u32) -> u32 {
+    if row != 2 { return 0 }
+    for bounce in 0u32..8 {
+        let hit = bounce * COVER_BOUNCE + COVER_BOUNCE / 2
+        if time > hit && cover_x(hit) / 12 == column.to_i32() { return time - hit }
+    }
+    0
+}

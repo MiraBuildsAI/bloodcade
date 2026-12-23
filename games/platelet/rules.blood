@@ -1,0 +1,653 @@
+/// The rules of Platelet.
+///
+/// A drop of blood flies through a vessel that is cut open at the bottom. The player moves a
+/// platelet, which throws the drop back up. The drop knocks out viruses, and when all are gone the
+/// next level begins. Where the drop meets the platelet decides where it flies: near the middle it
+/// goes almost straight up, near an end it goes far to the side.
+///
+/// Our own twists: every virus since the platelet's last touch is worth 10 points more than the one
+/// before, up to 50. Swollen viruses burst and take their neighbours along. And now and then a
+/// helper falls out of a virus, for the platelet to catch.
+///
+/// Everything is counted in whole numbers, 256 to a pixel. The drop moves less than a pixel at a
+/// time, first sideways and then up or down, and only into free space. So it's never inside
+/// anything and can't slip through, however fast it is.
+namespace platelet
+
+/// One pixel.
+pub const PIXEL: i32 = 256
+
+/// The inside of the vessel, in pixels of the screen. It has no floor.
+pub const LEFT: i32 = 6
+pub const RIGHT: i32 = 138
+pub const TOP: i32 = 24
+pub const BOTTOM: i32 = 192
+/// Where the viruses start, and how big the place of one is.
+pub const VIRUS_TOP: i32 = 32
+pub const VIRUS_WIDTH: i32 = 12
+pub const VIRUS_HEIGHT: i32 = 10
+
+/// Half of the drop's width and height.
+priv const HALF: i32 = 3 * PIXEL
+pub const PLATELET_TOP: i32 = 174
+pub const PLATELET_HEIGHT: i32 = 8
+/// Half of the platelet's width, and when it is stretched.
+priv const NORMAL_HALF: i32 = 14 * PIXEL
+priv const WIDE_HALF: i32 = 21 * PIXEL
+
+/// How the platelet speeds up while a direction is held, each step.
+priv const FIRST_PUSH: i32 = 320
+priv const MORE_PUSH: i32 = 64
+priv const MOST_PUSH: i32 = 1152
+
+/// The ways the drop can fly, from almost straight up to far aside: how much of its speed goes
+/// sideways, and how much up or down, in 1024ths. It never flies quite straight or flat.
+priv const SLANTS: [(i32, i32); 10] = [
+    (160, 1011), (265, 989), (367, 956), (465, 912), (558, 859), (644, 796), (724, 724), (796, 644), (859, 558), (904, 481)
+]
+priv const SLANT_COUNT: i32 = 10
+
+/// How far the drop flies in a step: at first, how much more in each level, how much more after
+/// each touch of the platelet, and at most.
+priv const FIRST_SPEED: i32 = 460
+priv const LEVEL_SPEED: i32 = 24
+priv const TOUCH_SPEED: i32 = 4
+priv const MOST_TOUCHES: i32 = 50
+priv const TOP_SPEED: i32 = 960
+
+/// After this many steps without hitting a virus, walls throw the drop back a bit unevenly, so it
+/// can't fly the same way for ever.
+pub const QUIET_STEPS: u32 = 480
+/// The platelet lets go of a drop by itself after this many steps.
+pub const HOLD_STEPS: u32 = 480
+
+pub const VIRUS_POINTS: u32 = 10
+/// From this virus on, each is worth the same.
+pub const BEST_STREAK: u32 = 5
+pub const LEVEL_POINTS: u32 = 100
+pub const HELPER_POINTS: u32 = 20
+
+/// How many drops can wait for their turn, and how many do at the start.
+pub const MOST_SPARES: u32 = 3
+priv const FIRST_SPARES: u32 = 2
+pub const MOST_DROPS: u64 = 3
+
+priv const MOST_HELPERS: u64 = 3
+priv const HELPER_HALF_WIDTH: i32 = 6 * PIXEL
+priv const HELPER_HALF_HEIGHT: i32 = 5 * PIXEL
+priv const HELPER_SPEED: i32 = 200
+/// How long each helper works.
+priv const WIDE_STEPS: u32 = 1200
+priv const STICKY_STEPS: u32 = 1200
+priv const SLOW_STEPS: u32 = 720
+
+priv const MISSED_STEPS: u32 = 45
+priv const CLEARED_STEPS: u32 = 100
+priv const ENDING_STEPS: u32 = 70
+
+/// The places of the sounds in `Game.sounds`. The first five are for viruses, one after the other.
+priv const SOUND_VIRUS: u32 = 0
+priv const SOUND_WALL: u32 = 5
+priv const SOUND_PLATELET: u32 = 6
+priv const SOUND_SHELL: u32 = 7
+priv const SOUND_BURST: u32 = 8
+priv const SOUND_HELPER: u32 = 9
+priv const SOUND_LAUNCH: u32 = 10
+priv const SOUND_MISSED: u32 = 11
+priv const SOUND_CLEARED: u32 = 12
+priv const SOUND_END: u32 = 13
+
+@derive(Copy, Eq, Show)
+pub enum Phase {
+    Playing
+    /// The last drop has just fallen out, and another one gets ready.
+    Missed
+    /// All viruses are gone, and the next level gets ready.
+    Cleared
+    Ending
+}
+
+@derive(Copy, Eq, Show)
+pub enum Flight {
+    /// There is no such drop.
+    Gone
+    /// It sits on the platelet, `offset` to the right of its middle.
+    Held { offset: i32 }
+    Flying
+}
+
+/// A drop. `x`, `y` is its middle.
+@derive(Copy, Eq, Show)
+pub struct Drop {
+    pub flight: Flight
+    pub x: i32
+    pub y: i32
+    /// Its way in `SLANTS`.
+    pub slant: i32
+    pub is_right: bool
+    pub is_down: bool
+}
+
+/// What falls out of a virus now and then.
+@derive(Copy, Eq, Show)
+pub enum Helper {
+    /// The platelet is half as wide again.
+    Wide
+    /// One more drop.
+    Twin
+    /// The platelet holds on to the drop until the player lets go.
+    Sticky
+    /// The drop flies slower.
+    Slow
+}
+
+@derive(Copy)
+priv struct FallingHelper { helper: Helper, is_there: bool, x: i32, y: i32 }
+
+/// What is in the drop's way.
+@derive(Copy)
+priv enum Obstacle { None, Wall, Platelet, Place { at: u64 } }
+
+pub struct Game {
+    /// What is in each place, row by row from the top.
+    priv places: [u8; 110]
+    /// How many viruses are left.
+    priv left: u32
+    /// Levels finished so far.
+    priv level: u32
+    priv spares: u32
+    priv phase: Phase
+    /// Steps since the phase began.
+    priv time: u32
+
+    /// The middle of the platelet.
+    priv platelet: i32
+    priv push: i32
+    priv drops: [Drop; 3]
+    /// How long the platelet has been holding a drop.
+    priv held_for: u32
+    priv touches: i32
+    /// Steps since a virus was hit.
+    priv quiet: u32
+    /// Viruses knocked out since the platelet's last touch.
+    priv streak: u32
+
+    priv helpers: [FallingHelper; 3]
+    /// How many more viruses until the next helper falls.
+    priv until_helper: u32
+    /// For how many more steps each one works.
+    priv wide: u32
+    priv sticky: u32
+    priv slow: u32
+
+    /// Steps since the start, and since the platelet's last touch, for things that move by themselves.
+    priv age: u32
+    priv since_touch: u32
+    priv random: std.rand.Rng
+}
+
+priv const NO_DROP: Drop = Drop { flight: .Gone, x: 0, y: 0, slant: 0, is_right: true, is_down: false }
+priv const NO_HELPER: FallingHelper = FallingHelper { helper: .Wide, is_there: false, x: 0, y: 0 }
+
+pub fn new_game(seed: u32) -> Game {
+    let game = Game {
+        places: [FREE; 110]
+        left: 0
+        level: 0
+        spares: FIRST_SPARES
+        phase: .Playing
+        time: 0
+        platelet: (LEFT + RIGHT) / 2 * PIXEL
+        push: 0
+        drops: [NO_DROP; 3]
+        held_for: 0
+        touches: 0
+        quiet: 0
+        streak: 0
+        helpers: [NO_HELPER; 3]
+        until_helper: 4
+        wide: 0
+        sticky: 0
+        slow: 0
+        age: 0
+        since_touch: 100
+        random: std.rand.seeded(seed.to_u64())
+    }
+    game.fill_level()
+    game.serve()
+    game
+}
+
+pub fn Game.phase(game: Game) -> Phase { game.phase }
+
+/// Levels finished so far.
+pub fn Game.level(game: Game) -> u32 { game.level }
+
+pub fn Game.drop(game: Game, i: u64) -> Drop { game.drops[i] }
+
+/// The middle of the platelet.
+pub fn Game.platelet(game: Game) -> i32 { game.platelet }
+
+/// Half of the platelet's width.
+pub fn Game.reach(game: Game) -> i32 { if game.wide > 0 { WIDE_HALF } else { NORMAL_HALF } }
+
+/// How far a drop flies in one step.
+pub fn Game.speed(game: Game) -> i32 {
+    let speed = FIRST_SPEED + std.num.min(game.level, 40).to_i32() * LEVEL_SPEED + game.touches * TOUCH_SPEED
+    let limited = std.num.min(speed, TOP_SPEED)
+    if game.slow > 0 { limited * 2 / 3 } else { limited }
+}
+
+/// Puts the viruses of the level in their places. After the last level the first one comes again,
+/// but every virus has a shell.
+priv fn Game.fill_level(mut game: Game) {
+    let level = game.level.to_u64()
+    let is_again = level >= LEVEL_COUNT
+    game.left = 0
+    for i in 0..CELL_COUNT {
+        let place = LEVELS[level % LEVEL_COUNT][i]
+        game.places[i] = if is_again && place == VIRUS { SHELL } else { place }
+        if place != FREE && place != PLAQUE { game.left += 1 }
+    }
+}
+
+/// Puts a drop on the platelet. Everything that helped or hurried is over.
+priv fn Game.serve(mut game: Game) {
+    game.drops = [NO_DROP; 3]
+    game.drops[0].flight = .Held { offset: 3 * PIXEL }
+    game.helpers = [NO_HELPER; 3]
+    game.held_for = 0
+    game.touches = 0
+    game.quiet = 0
+    game.streak = 0
+    game.wide = 0
+    game.sticky = 0
+    game.slow = 0
+    game.carry_drops()
+}
+
+/// Moves on by one step.
+pub fn Game.advance(mut game: Game, input: kit.Input, mut stage: kit.Stage) {
+    game.age += 1
+    game.time += 1
+    game.since_touch += 1
+    if game.phase is .Ending {
+        if game.time >= ENDING_STEPS { stage.finish(false) }
+        return
+    }
+    let (from, reach) = (game.platelet, game.reach())
+    game.move_platelet(input)
+    if game.phase is .Missed | .Cleared {
+        game.carry_drops()
+        game.advance_break()
+        return
+    }
+    game.wide -= std.num.min(game.wide, 1)
+    game.sticky -= std.num.min(game.sticky, 1)
+    game.slow -= std.num.min(game.slow, 1)
+    // The part of the vessel that the platelet has swept in this step.
+    let first = std.num.min(from - reach, game.platelet - game.reach())
+    let last = std.num.max(from + reach, game.platelet + game.reach())
+    game.advance_helpers(first, last, mut stage)
+    game.keep_inside()
+    first = std.num.min(first, game.platelet - game.reach())
+    last = std.num.max(last, game.platelet + game.reach())
+
+    game.quiet += 1
+    game.carry_drops()
+    game.let_go(input, mut stage)
+    for i in 0..MOST_DROPS {
+        if !(game.drops[i].flight is .Flying) { continue }
+        // A platelet that comes from the side still saves a drop beside it.
+        if is_beside(game.drops[i], first, last) { game.touch_platelet(i, mut stage) }
+        game.fly(i, mut stage)
+        if game.phase is .Cleared { return }
+    }
+    for drop in game.drops { if !(drop.flight is .Gone) { return } }
+    game.miss(mut stage)
+}
+
+/// The keys push the platelet, faster the longer they are held. A finger drags it along.
+priv fn Game.move_platelet(mut game: Game, input: kit.Input) {
+    let sideways = input.held & (kit.LEFT | kit.RIGHT)
+    let is_one_way = sideways == kit.LEFT || sideways == kit.RIGHT
+    if !is_one_way || input.pressed & sideways != 0 { game.push = 0 }
+    if is_one_way {
+        game.push = if game.push == 0 { FIRST_PUSH } else { std.num.min(game.push + MORE_PUSH, MOST_PUSH) }
+        game.platelet += if sideways == kit.LEFT { 0 - game.push } else { game.push }
+    }
+    game.platelet += input.drag.to_i32() * PIXEL
+    game.keep_inside()
+}
+
+priv fn Game.keep_inside(mut game: Game) {
+    let reach = game.reach()
+    game.platelet = std.num.clamp(game.platelet, LEFT * PIXEL + reach, RIGHT * PIXEL - reach)
+}
+
+/// Takes the drops that sit on the platelet along.
+priv fn Game.carry_drops(mut game: Game) {
+    let (middle, reach) = (game.platelet, game.reach())
+    for drop in mut game.drops {
+        if drop.flight is .Held(offset) {
+            let x = middle + std.num.clamp(offset, 0 - reach, reach)
+            drop.x = std.num.clamp(x, LEFT * PIXEL + HALF, RIGHT * PIXEL - HALF)
+            drop.y = PLATELET_TOP * PIXEL - HALF
+        }
+    }
+}
+
+/// Lets go of all drops on the platelet when the player says so, or after a while.
+priv fn Game.let_go(mut game: Game, input: kit.Input, mut stage: kit.Stage) {
+    let is_holding = false
+    for drop in game.drops { if drop.flight is .Held(_) { is_holding = true } }
+    if !is_holding {
+        game.held_for = 0
+        return
+    }
+    game.held_for += 1
+    if !input.is_pressed(kit.FIRE) && game.held_for < HOLD_STEPS { return }
+    game.held_for = 0
+    stage.play(SOUND_LAUNCH)
+    for i in 0..MOST_DROPS {
+        if game.drops[i].flight is .Held(_) {
+            game.drops[i].flight = .Flying
+            game.throw_up(i)
+        }
+    }
+}
+
+/// Sends a drop up from the platelet. The further from the middle, the further it goes aside.
+priv fn Game.throw_up(mut game: Game, i: u64) {
+    let offset = game.drops[i].x - game.platelet
+    let slant = offset.abs() * SLANT_COUNT / (game.reach() + HALF)
+    game.drops[i].slant = std.num.min(slant, SLANT_COUNT - 1)
+    if offset != 0 { game.drops[i].is_right = offset > 0 }
+    game.drops[i].is_down = false
+}
+
+/// Whether a drop is at the height of the platelet, between two places.
+priv fn is_beside(drop: Drop, first: i32, last: i32) -> bool {
+    drop.y + HALF > PLATELET_TOP * PIXEL && drop.y - HALF < (PLATELET_TOP + PLATELET_HEIGHT) * PIXEL
+        && drop.x + HALF > first && drop.x - HALF < last
+}
+
+/// A drop meets the platelet, from above or from the side. It goes up again from the platelet's top.
+priv fn Game.touch_platelet(mut game: Game, i: u64, mut stage: kit.Stage) {
+    game.drops[i].y = PLATELET_TOP * PIXEL - HALF
+    game.throw_up(i)
+    game.streak = 0
+    game.since_touch = 0
+    if game.touches < MOST_TOUCHES { game.touches += 1 }
+    if game.sticky > 0 {
+        game.drops[i].flight = .Held { offset: game.drops[i].x - game.platelet }
+    }
+    stage.play(SOUND_PLATELET)
+}
+
+/// Moves a drop for one step, less than a pixel at a time.
+priv fn Game.fly(mut game: Game, i: u64, mut stage: kit.Stage) {
+    let speed = game.speed()
+    let parts = speed / PIXEL + 1
+    for part in 0..parts {
+        let drop = game.drops[i]
+        if !(drop.flight is .Flying) { return }
+        let (across, along) = SLANTS[drop.slant.to_u64()]
+        let x = drop.x + part_of(speed * across / 1024, part, parts) * (if drop.is_right { 1 } else { -1 })
+        match game.obstacle_at(x, drop.y) {
+            .None => game.drops[i].x = x
+            .Platelet => {
+                game.touch_platelet(i, mut stage)
+                continue
+            }
+            .Wall => game.turn_back(i, true, mut stage)
+            .Place(at) => {
+                game.turn_back(i, true, mut stage)
+                game.hit(at, mut stage)
+            }
+        }
+        if game.phase is .Cleared { return }
+        let y = drop.y + part_of(speed * along / 1024, part, parts) * (if drop.is_down { 1 } else { -1 })
+        match game.obstacle_at(game.drops[i].x, y) {
+            .None => game.drops[i].y = y
+            .Platelet => game.touch_platelet(i, mut stage)
+            .Wall => game.turn_back(i, false, mut stage)
+            .Place(at) => {
+                game.turn_back(i, false, mut stage)
+                game.hit(at, mut stage)
+            }
+        }
+        if game.phase is .Cleared { return }
+    }
+    if game.drops[i].y - HALF >= BOTTOM * PIXEL { game.drops[i].flight = .Gone }
+}
+
+/// Cuts a way into parts that differ by one at most, and gives one of them.
+priv fn part_of(way: i32, part: i32, parts: i32) -> i32 { way * (part + 1) / parts - way * part / parts }
+
+/// What a drop would touch with its middle at `x`, `y`. Of several viruses it's the one that is
+/// covered most, and the first one when it's the same.
+priv fn Game.obstacle_at(game: Game, x: i32, y: i32) -> Obstacle {
+    if x - HALF < LEFT * PIXEL || x + HALF > RIGHT * PIXEL || y - HALF < TOP * PIXEL { return .Wall }
+    let reach = game.reach()
+    if is_beside(Drop { x, y, ..NO_DROP }, game.platelet - reach, game.platelet + reach) { return .Platelet }
+    let (width, height) = (VIRUS_WIDTH * PIXEL, VIRUS_HEIGHT * PIXEL)
+    // The drop's box, from the first place.
+    let (left, top) = (x - HALF - LEFT * PIXEL, y - HALF - VIRUS_TOP * PIXEL)
+    let (right, bottom) = (left + 2 * HALF, top + 2 * HALF)
+    if bottom <= 0 || top >= height * 10 { return .None }
+    let found: Obstacle = .None
+    let most: i32 = 0
+    for row in (if top < 0 { 0 } else { top / height })..=std.num.min((bottom - 1) / height, 9) {
+        for column in left / width..=(right - 1) / width {
+            let at = (row * 11 + column).to_u64()
+            if game.places[at] == FREE { continue }
+            let wide = std.num.min(right, (column + 1) * width) - std.num.max(left, column * width)
+            let high = std.num.min(bottom, (row + 1) * height) - std.num.max(top, row * height)
+            if wide * high > most {
+                most = wide * high
+                found = .Place { at }
+            }
+        }
+    }
+    found
+}
+
+/// Turns a drop around, sideways or up and down.
+priv fn Game.turn_back(mut game: Game, i: u64, is_sideways: bool, mut stage: kit.Stage) {
+    if is_sideways { game.drops[i].is_right = !game.drops[i].is_right }
+    else { game.drops[i].is_down = !game.drops[i].is_down }
+    if game.quiet > QUIET_STEPS {
+        let change = game.random.below(5).to_i32() - 2
+        game.drops[i].slant = std.num.clamp(game.drops[i].slant + change, 0, SLANT_COUNT - 1)
+    }
+    stage.play(SOUND_WALL)
+}
+
+/// A drop hits something that isn't a wall.
+priv fn Game.hit(mut game: Game, at: u64, mut stage: kit.Stage) {
+    if game.places[at] == PLAQUE { return }
+    game.quiet = 0
+    let is_burst = game.places[at] == SWOLLEN
+    let before = stage.score
+    if is_burst { burst(mut game, at, mut stage) } else { game.hurt(at, mut stage) }
+    let points = stage.score - before
+    let (x, y) = middle_of(at)
+    if points > 0 { stage.show_points(points, x, y - 4) }
+    if game.left > 0 { return }
+    game.phase = .Cleared
+    game.time = 0
+    stage.score += LEVEL_POINTS
+    stage.show_points(LEVEL_POINTS, 72, 100)
+    stage.play(SOUND_CLEARED)
+    game.serve()
+}
+
+/// Takes the shell off a virus, or knocks it out.
+priv fn Game.hurt(mut game: Game, at: u64, mut stage: kit.Stage) {
+    let (x, y) = middle_of(at)
+    if game.places[at] == SHELL {
+        game.places[at] = VIRUS
+        stage.burst(x, y, kit.BONE, 5)
+        stage.play(SOUND_SHELL)
+        return
+    }
+    let is_swollen = game.places[at] == SWOLLEN
+    game.places[at] = FREE
+    game.left -= 1
+    game.streak += 1
+    let worth = std.num.min(game.streak, BEST_STREAK)
+    stage.score += VIRUS_POINTS * worth
+    stage.burst(x, y, if is_swollen { kit.GOLD } else { VIRUS_COLORS[ROW_COLORS[at / COLUMNS].to_u64()] }, if is_swollen { 16 } else { 8 })
+    stage.play(SOUND_VIRUS + worth - 1)
+    game.until_helper -= 1
+    if game.until_helper == 0 {
+        game.until_helper = 5 + game.random.below(6).to_u32()
+        game.release_helper(at)
+    }
+}
+
+/// A swollen virus bursts. That hurts everything around it once, and swollen ones burst too.
+priv fn burst(mut game: Game, first: u64, mut stage: kit.Stage) {
+    // Each place can be in the line once.
+    let line: [u8; 110] = [0; 110]
+    let is_in_line: [bool; 110] = [false; 110]
+    let (next, count) = (0u64, 1u64)
+    line[0] = first.to_u8()
+    is_in_line[first] = true
+    stage.shake(12)
+    stage.play(SOUND_BURST)
+    while next < count {
+        let at = line[next].to_u64()
+        next += 1
+        game.hurt(at, mut stage)
+        let (column, row) = (at % COLUMNS, at / COLUMNS)
+        for y in (if row == 0 { 0 } else { row - 1 })..=std.num.min(row + 1, ROWS - 1) {
+            for x in (if column == 0 { 0 } else { column - 1 })..=std.num.min(column + 1, COLUMNS - 1) {
+                let near = y * COLUMNS + x
+                if is_in_line[near] || game.places[near] == FREE || game.places[near] == PLAQUE { continue }
+                if game.places[near] == SWOLLEN {
+                    line[count] = near.to_u8()
+                    count += 1
+                    is_in_line[near] = true
+                } else {
+                    game.hurt(near, mut stage)
+                }
+            }
+        }
+    }
+}
+
+priv fn Game.release_helper(mut game: Game, at: u64) {
+    let helper: Helper = match game.random.below(4) { 0 => .Wide, 1 => .Twin, 2 => .Sticky, _ => .Slow }
+    let (x, y) = middle_of(at)
+    for i in 0..MOST_HELPERS {
+        if !game.helpers[i].is_there {
+            game.helpers[i] = FallingHelper { helper, is_there: true, x: x * PIXEL, y: y * PIXEL }
+            return
+        }
+    }
+}
+
+/// Lets the helpers fall. The platelet catches one that touches it, or that it swept over.
+priv fn Game.advance_helpers(mut game: Game, first: i32, last: i32, mut stage: kit.Stage) {
+    for i in 0..MOST_HELPERS {
+        if !game.helpers[i].is_there { continue }
+        game.helpers[i].y += HELPER_SPEED
+        let falling = game.helpers[i]
+        let is_caught = falling.y + HELPER_HALF_HEIGHT > PLATELET_TOP * PIXEL
+            && falling.y - HELPER_HALF_HEIGHT < (PLATELET_TOP + PLATELET_HEIGHT) * PIXEL
+            && falling.x + HELPER_HALF_WIDTH > first && falling.x - HELPER_HALF_WIDTH < last
+        if is_caught {
+            game.helpers[i].is_there = false
+            use_helper(mut game, falling.helper)
+            stage.score += HELPER_POINTS
+            stage.show_points(HELPER_POINTS, falling.x / PIXEL, PLATELET_TOP - 12)
+            stage.play(SOUND_HELPER)
+        } else if falling.y - HELPER_HALF_HEIGHT > BOTTOM * PIXEL {
+            game.helpers[i].is_there = false
+        }
+    }
+}
+
+priv fn use_helper(mut game: Game, helper: Helper) {
+    match helper {
+        .Wide => game.wide = WIDE_STEPS
+        .Sticky => game.sticky = STICKY_STEPS
+        .Slow => game.slow = SLOW_STEPS
+        .Twin => {
+            // The new drop leaves an old one to the other side.
+            for i in 0..MOST_DROPS {
+                if game.drops[i].flight is .Gone { continue }
+                for free in 0..MOST_DROPS {
+                    if game.drops[free].flight is .Gone {
+                        let old = game.drops[i]
+                        game.drops[free] = Drop { flight: .Flying, is_right: !old.is_right, ..old }
+                        return
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The last drop has fallen out.
+priv fn Game.miss(mut game: Game, mut stage: kit.Stage) {
+    game.time = 0
+    stage.shake(14)
+    if game.spares == 0 {
+        game.phase = .Ending
+        stage.play(SOUND_END)
+    } else {
+        game.spares -= 1
+        game.phase = .Missed
+        stage.play(SOUND_MISSED)
+    }
+}
+
+/// Between two drops, or two levels.
+priv fn Game.advance_break(mut game: Game) {
+    if game.phase is .Missed {
+        if game.time < MISSED_STEPS { return }
+    } else {
+        if game.time < CLEARED_STEPS { return }
+        game.level += 1
+        game.spares = std.num.min(game.spares + 1, MOST_SPARES)
+        game.fill_level()
+    }
+    game.phase = .Playing
+    game.time = 0
+    game.serve()
+}
+
+/// The middle of a place, in pixels.
+priv fn middle_of(at: u64) -> (i32, i32) {
+    (LEFT + (at % 11).to_i32() * VIRUS_WIDTH + VIRUS_WIDTH / 2, VIRUS_TOP + (at / 11).to_i32() * VIRUS_HEIGHT + VIRUS_HEIGHT / 2)
+}
+
+/// Adds everything that decides what happens next.
+priv fn add_state(game: Game, mut hash: kit.Hash) {
+    hash.add_bytes(game.places)
+    hash.add(game.left.to_u64() << 32 | game.level.to_u64())
+    hash.add(match game.phase { .Playing => 0, .Missed => 1, .Cleared => 2, .Ending => 3 })
+    hash.add(game.time.to_u64() << 32 | game.spares.to_u64())
+    hash.add(game.platelet.to_u32().to_u64() << 32 | game.push.to_u32().to_u64())
+    for drop in game.drops {
+        let flight: i32 = match drop.flight { .Gone => 1, .Flying => 2, .Held(offset) => offset * 4 }
+        hash.add(flight.to_u32().to_u64())
+        hash.add(drop.x.to_u32().to_u64() << 32 | drop.y.to_u32().to_u64())
+        hash.add(drop.slant.to_u64() << 2 | (if drop.is_right { 2 } else { 0 }) | (if drop.is_down { 1 } else { 0 }))
+    }
+    for falling in game.helpers {
+        if !falling.is_there { continue }
+        hash.add(match falling.helper { .Wide => 1, .Twin => 2, .Sticky => 3, .Slow => 4 })
+        hash.add(falling.x.to_u32().to_u64() << 32 | falling.y.to_u32().to_u64())
+    }
+    hash.add(game.held_for.to_u64() << 32 | game.touches.to_u64())
+    hash.add(game.quiet.to_u64() << 32 | game.streak.to_u64())
+    hash.add(game.until_helper.to_u64() << 32 | game.wide.to_u64())
+    hash.add(game.sticky.to_u64() << 32 | game.slow.to_u64())
+    hash.add(game.age.to_u64())
+    let random = game.random.clone()
+    hash.add(random.next())
+}
