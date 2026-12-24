@@ -37,7 +37,7 @@ With a mouse, a click in Scan opens a cell and a right click sends a white cell.
 
 ## Build it yourself
 
-You need Blood 0.0.19, and Clang and LLD 19 or newer. Then:
+You need Blood 0.0.22, and Clang and LLD 19 or newer. Then:
 
     tools/build.sh
 

@@ -1,4 +1,4 @@
 Workspace {
     members: ["kit", "games/*", "web", "tools"]
-    toolchain: "0.0.19"
+    toolchain: "0.0.22"
 }
