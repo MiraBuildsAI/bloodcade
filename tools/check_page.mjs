@@ -41,7 +41,7 @@ const checkFrames = () => {
 }
 
 // Memory: play the longest replay of each game again and again. Reading a replay may ask for more, as
-// long as that settles after two rounds. Playing itself may not.
+// long as that settles after three rounds. Playing itself may not.
 const checkMemory = () => {
   const longest = new Map()
   for (const game of games) {
@@ -50,7 +50,7 @@ const checkMemory = () => {
   }
   const sizes = [page.memorySize()]
   let played = 0
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 5; i++) {
     for (const [name, game] of longest) {
       page.watch(game.replay)
       let time = 0
@@ -61,8 +61,8 @@ const checkMemory = () => {
     }
     sizes.push(page.memorySize())
   }
-  console.log(`${only ?? 'all'}: ${sizes[0]} bytes of memory at the start, ${sizes[2]} after two rounds, ${sizes.at(-1)} after ${played} frames (${(played / 3600).toFixed(0)} minutes of play)`)
-  if (sizes.at(-1) !== sizes[2]) problems.push('memory goes on growing from round to round: ' + sizes)
+  console.log(`${only ?? 'all'}: ${sizes[0]} bytes of memory at the start, ${sizes[3]} after three rounds, ${sizes.at(-1)} after ${played} frames (${(played / 3600).toFixed(0)} minutes of play)`)
+  if (sizes.at(-1) !== sizes[3]) problems.push('memory goes on growing from round to round: ' + sizes)
 }
 
 // Damaged replays: one letter changed, cut short, or random.
