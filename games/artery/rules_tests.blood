@@ -124,24 +124,44 @@ test "somebody who does nothing: every step is what the slow rules say" {
     }
 }
 
-test "careful robots: every step is what the slow rules say, and every level can be cleared" {
+/// Careful robots play every level from `first` up to `end`, next to the slow model.
+priv fn clear_levels(first: u64, end: u64) {
     let locked: [u32; 5] = [0; 5]
-    for level in 0u32..LEVEL_COUNT.to_u32() {
+    for level in first..end {
         // Not every robot gets through every level, but soon one does.
         for i in 0..40 {
-            let game = play_beside_model(.Careful, level, i, 6_000, mut locked)
-            if game.level > level { break }
+            let game = play_beside_model(.Careful, level.to_u32(), i, 6_000, mut locked)
+            if game.level.to_u64() > level { break }
             assert i < 39
         }
     }
-    assert locked[1] > 20 && locked[2] > 0
+    assert locked[1] > 10 && locked[2] > 0
 }
 
-test "careful robots mostly get through the first six levels, all in one game" {
+// Robots think for long, and a test may take half a minute at most, on a slow computer too. So they come in halves.
+test "careful robots: every step is what the slow rules say, and levels 1 to 5 can be cleared" {
+    clear_levels(0, LEVEL_COUNT / 2)
+}
+
+test "careful robots: every step is what the slow rules say, and levels 6 to 10 can be cleared" {
+    clear_levels(LEVEL_COUNT / 2, LEVEL_COUNT)
+}
+
+/// How many of two careful robots get through the first six levels, all in one game.
+priv fn through_six_levels(seeds: [u64; 2]) -> u32 {
     let locked: [u32; 5] = [0; 5]
     let count: u32 = 0
-    for seed in 1..=4 { if play_beside_model(.Careful, 0, seed, 26_000, mut locked).level() >= 6 { count += 1 } }
-    assert count >= 3 && locked[2] > 3
+    for seed in seeds { if play_beside_model(.Careful, 0, seed, 26_000, mut locked).level() >= 6 { count += 1 } }
+    assert locked[2] > 1
+    count
+}
+
+test "of the first two careful robots, at least one gets through six levels in one game" {
+    assert through_six_levels([1, 2]) >= 1
+}
+
+test "of the next two careful robots, both get through six levels in one game" {
+    assert through_six_levels([3, 4]) == 2
 }
 
 test "the first level is gentle: careless players get through it, and nobody loses early" {
