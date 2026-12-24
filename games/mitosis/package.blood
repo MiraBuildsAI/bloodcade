@@ -1,0 +1,6 @@
+/// Mitosis: cells slide over a small board, two of the same size join, and viruses get in the way.
+Package {
+    name: "mitosis"
+    version: "0.1.1"
+    deps: [Dep { name: "kit", source: .Path { path: "../../kit" }, caps: [.Fs] }]
+}

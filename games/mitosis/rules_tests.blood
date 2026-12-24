@@ -1,0 +1,387 @@
+namespace mitosis
+
+/// How a test plays.
+@derive(Copy)
+priv enum Player {
+    /// Presses anything at any time, also while everything still slides.
+    Wild
+    /// Takes the move with the most points now, as a beginner does, and presses wrong now and then.
+    Careless
+    /// Thinks ahead, as well as the robot can.
+    Careful
+}
+
+/// The buttons that go down now.
+priv fn press(player: Player, game: Game, mut random: std.rand.Rng) -> u8 {
+    match player {
+        .Careful => robot_buttons(game)
+        .Wild => if random.below(3) == 0 { random.next().to_u8() & kit.GAME_BUTTONS } else { 0 }
+        .Careless => if game.age % 12 == 0 { careless_move(game, mut random) } else { 0 }
+    }
+}
+
+priv fn careless_move(game: Game, mut random: std.rand.Rng) -> u8 {
+    if random.below(10) == 0 { return SIDES[random.below(4)] }
+    let best: u8 = 0
+    let best_worth: u32 = 0
+    for direction in SIDES {
+        let slide = slide(game.board, direction)
+        if !slide.has_moved { continue }
+        // Of two that are worth the same, it takes one by chance.
+        let worth = slide.points * 8 + random.below(8).to_u32() + 1
+        if worth <= best_worth { continue }
+        best = direction
+        best_worth = worth
+    }
+    best
+}
+
+/// Plays one game next to the slow model, and gives the game as it was in the end.
+priv fn play_beside_model(player: Player, seed: u64, max_steps: u64) -> Game {
+    let random = std.rand.seeded(seed)
+    let game = new_game(seed.to_u32())
+    let stage = kit.Stage.new(1)
+    let model = new_model(seed.to_u32())
+    // The page lets only one button go down in a step, so every player goes through it too.
+    let buttons = kit.Buttons.new()
+    let before: u8 = 0
+    check_model(model, game, stage)
+    for _ in 0..max_steps {
+        buttons.set(.Keyboard, press(player, game, mut random))
+        let down = buttons.take_step() & kit.GAME_BUTTONS
+        game.advance(kit.Input { held: down, pressed: down & ~before }, mut stage)
+        advance_model(mut model, down & ~before)
+        before = down
+        check_model(model, game, stage)
+        if stage.is_over() { break }
+    }
+    game
+}
+
+test "wild players: every step is what the slow rules say" (seed: u64) {
+    for i in 0..60 { assert play_beside_model(.Wild, seed * 1000 + i, 20_000).phase is .Ending }
+}
+
+test "careless players: every step is what the slow rules say" (seed: u64) {
+    for i in 0..40 { assert play_beside_model(.Careless, seed * 1000 + i, 40_000).phase is .Ending }
+}
+
+test "careful robots: every step is what the slow rules say, and most of them make 512" {
+    let count: u32 = 0
+    for seed in 0u64..6 {
+        let game = play_beside_model(.Careful, seed, 6000)
+        let (came, eaten) = game.virus_counts()
+        assert came > 10 && eaten + 3 >= came
+        if cells_inside(game.biggest()) >= 512 { count += 1 }
+    }
+    assert count >= 4
+}
+
+test "a beginner sees no virus for a while, then few, and gets most of them eaten" {
+    let came: u32 = 0
+    let eaten: u32 = 0
+    for seed in 0u64..100 {
+        let game = new_game(seed.to_u32())
+        let stage = kit.Stage.new(1)
+        let random = std.rand.seeded(seed)
+        for _ in 0..40_000 {
+            if stage.is_over() { break }
+            let pressed = press(.Careless, game, mut random)
+            game.advance(kit.Input { held: pressed, pressed }, mut stage)
+            if game.next_virus.is_some() { assert game.moves >= 25 }
+        }
+        // One hint after the other: 64 is what most beginners make in their first games.
+        assert stage.is_over() && cells_inside(game.biggest) >= 16
+        let counts = game.virus_counts()
+        came += counts.0
+        eaten += counts.1
+    }
+    assert came >= 200 && came <= 600 && eaten * 5 >= came * 4
+}
+
+// ---- One rule at a time ----
+
+/// A game with this board, in which no virus comes by itself.
+priv fn game_with(board: [u8; 16]) -> (Game, kit.Stage) {
+    let game = new_game(1)
+    game.board = board
+    game.biggest = 1
+    for size in board { if is_cell(size) { game.biggest = std.num.max(game.biggest, size) } }
+    game.wait = 1000
+    (game, kit.Stage.new(1))
+}
+
+priv fn tap(mut game: Game, mut stage: kit.Stage, direction: u8) {
+    game.advance(kit.Input { held: direction, pressed: direction }, mut stage)
+}
+
+/// One cell of this size goes to the other side of an empty row, and all other cells are gone. Nothing
+/// ever joins, but it's a move.
+priv fn cross(mut game: Game, mut stage: kit.Stage, size: u8, row: u64) {
+    for place in 0..PLACE_COUNT { if is_cell(game.board[place]) { game.board[place] = EMPTY } }
+    let is_left = game.moves % 2 == 0
+    game.board[if is_left { row * SIDE } else { row * SIDE + 3 }] = size
+    tap(mut game, mut stage, if is_left { kit.RIGHT } else { kit.LEFT })
+}
+
+/// Whether this sound started since the last step of the page.
+priv fn is_heard(stage: kit.Stage, sound: u32) -> bool { stage.sounds() >> sound & 1 == 1 }
+
+priv fn slid_row(row: [u8; 4], direction: u8) -> ([u8; 4], u32, bool) {
+    let board: [u8; 16] = [EMPTY; 16]
+    for i in 0..SIDE { board[4 + i] = row[i] }
+    let slide = slide(board, direction)
+    ([slide.board[4], slide.board[5], slide.board[6], slide.board[7]], slide.points, slide.has_moved)
+}
+
+test "a row slides as far as it can, and two join only once in a move" {
+    let v = VIRUS
+    let rows: [([u8; 4], [u8; 4], u32); 14] = [
+        ([1, 0, 0, 1], [2, 0, 0, 0], 2)
+        ([1, 1, 1, 1], [2, 2, 0, 0], 4)
+        ([1, 1, 1, 0], [2, 1, 0, 0], 2)
+        ([1, 1, 2, 3], [2, 2, 3, 0], 2)
+        ([2, 1, 1, 0], [2, 2, 0, 0], 2)
+        ([0, 0, 5, 5], [6, 0, 0, 0], 32)
+        ([1, 2, 1, 2], [1, 2, 1, 2], 0)
+        ([0, 0, 0, 3], [3, 0, 0, 0], 0)
+        ([0, v, 0, 1], [0, v, 1, 0], 0)
+        ([1, v, 1, 0], [1, v, 1, 0], 0)
+        ([1, v, 1, 1], [1, v, 2, 0], 2)
+        ([0, 1, 1, v], [2, 0, 0, v], 2)
+        ([v, 0, 2, 2], [v, 3, 0, 0], 4)
+        ([v, v, 0, 7], [v, v, 7, 0], 0)
+    ]
+    for (row, wanted, points) in rows {
+        assert slid_row(row, kit.LEFT) == (wanted, points, row != wanted)
+        // The other way it's the same in a mirror.
+        let turned = slid_row([row[3], row[2], row[1], row[0]], kit.RIGHT)
+        assert turned.0 == [wanted[3], wanted[2], wanted[1], wanted[0]] && turned.1 == points
+    }
+}
+
+test "of three in a row the two on the side to which they slide join" {
+    assert slid_row([3, 3, 3, 0], kit.LEFT).0 == [4, 3, 0, 0]
+    assert slid_row([3, 3, 3, 0], kit.RIGHT).0 == [0, 0, 3, 4]
+}
+
+test "each button slides everything its way" {
+    let (game, stage) = game_with([0, 0, 0, 0,  0, 5, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0])
+    let ways: [(u8, u64); 4] = [(kit.LEFT, 4), (kit.UP, 0), (kit.RIGHT, 3), (kit.DOWN, 15)]
+    for (direction, place) in ways {
+        tap(mut game, mut stage, direction)
+        assert game.board[place] == 5
+        // The new cell is taken away again, so that only one slides.
+        game.board[game.newest] = EMPTY
+    }
+    assert game.moves == 4 && stage.score == 0
+}
+
+test "each move brings one small cell, and mostly a single one" {
+    let (game, stage) = game_with([5, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0])
+    let doubles: u32 = 0
+    for _ in 0..2000 {
+        cross(mut game, mut stage, 5, 0)
+        assert count_of(game.board, EMPTY) == 14 && game.board[game.newest] <= 2
+        if game.board[game.newest] == 2 { doubles += 1 }
+    }
+    assert doubles > 140 && doubles < 260
+}
+
+test "a press that changes nothing isn't a move" {
+    let (game, stage) = game_with([5, 0, 0, 0,  4, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0])
+    game.next_virus = .Some(9)
+    let before = game.board
+    for direction in [kit.LEFT, kit.UP] {
+        tap(mut game, mut stage, direction)
+        assert game.board == before && game.moves == 0 && game.next_virus == .Some(9)
+        assert is_heard(stage, SOUND_STUCK) && !is_heard(stage, SOUND_SLIDE)
+    }
+    assert stage.score == 0
+}
+
+test "a virus gets eaten when two join right beside it, and nowhere else" {
+    // The two 3s join at place 4: the virus below gets eaten, the one across the corner stays.
+    let (game, stage) = game_with([5, 0, 0, 0,  3, 3, 0, 0,  99, 0, 0, 0,  0, 0, 0, 0])
+    game.board[1] = VIRUS
+    tap(mut game, mut stage, kit.LEFT)
+    assert game.board[4] == 4 && game.board[8] == EMPTY && game.board[1] == VIRUS
+    assert game.eaten == 1 && stage.score == cells_inside(4) + VIRUS_POINTS
+    // The new cell never comes where one was just eaten.
+    assert game.newest != 8
+}
+
+test "one join is enough for several viruses, and a cell that only slides by eats none" {
+    let (game, stage) = game_with([0, 99, 0, 0,  99, 3, 0, 3,  0, 99, 0, 0,  0, 0, 0, 0])
+    game.board[12] = 7
+    tap(mut game, mut stage, kit.DOWN)
+    assert game.eaten == 0 && count_of(game.board, VIRUS) == 3
+    game.board = [0, 99, 0, 0,  99, 3, 0, 3,  0, 99, 0, 0,  0, 0, 0, 0]
+    tap(mut game, mut stage, kit.LEFT)
+    assert game.board[5] == 4 && game.eaten == 3 && count_of(game.board, VIRUS) == 0
+    assert stage.score == cells_inside(4) + 3 * VIRUS_POINTS
+}
+
+test "a virus comes one move after its mark, right there" {
+    for seed in 0u64..30 {
+        let (game, stage) = game_with([EMPTY; 16])
+        game.random = std.rand.seeded(seed)
+        game.biggest = FIRST_VIRUS_SIZE
+        game.wait = 2
+        cross(mut game, mut stage, 5, 0)
+        assert game.next_virus.is_none()
+        cross(mut game, mut stage, 5, 0)
+        let .Some(place) = game.next_virus else { fail NotFound {} }
+        assert game.board[place] == EMPTY && count_of(game.board, VIRUS) == 0 && game.arrival is .None
+        // In another row nothing gets in its way.
+        cross(mut game, mut stage, 5, if place < SIDE { 1 } else { 0 })
+        assert game.board[place] == VIRUS && game.newest != place && game.came == 1
+        assert game.next_virus.is_none() && game.arrival == .Came { place }
+        for _ in 0..SLIDE_STEPS { tap(mut game, mut stage, 0) }
+        assert is_heard(stage, SOUND_VIRUS) && !is_heard(stage, SOUND_KEPT_OUT)
+    }
+}
+
+test "a cell on its mark keeps a virus out" {
+    let (game, stage) = game_with([0, 0, 0, 6,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0])
+    game.next_virus = .Some(0)
+    tap(mut game, mut stage, kit.LEFT)
+    assert game.board[0] == 6 && count_of(game.board, VIRUS) == 0
+    assert game.came == 0 && game.next_virus.is_none() && game.arrival == .StayedAway { place: 0 }
+    for _ in 0..SLIDE_STEPS { tap(mut game, mut stage, 0) }
+    assert is_heard(stage, SOUND_KEPT_OUT)
+}
+
+test "a virus never takes the last empty place" {
+    // After the move two places are free: one gets the new cell, and the other is the marked one.
+    let (game, stage) = game_with([1, 1, 5, 6,  5, 6, 7, 8,  6, 7, 8, 9,  7, 8, 9, 0])
+    game.next_virus = .Some(3)
+    tap(mut game, mut stage, kit.LEFT)
+    assert game.board[3] == EMPTY && count_of(game.board, VIRUS) == 0 && count_of(game.board, EMPTY) == 1
+    assert game.arrival == .StayedAway { place: 3 } && game.phase is .Playing
+}
+
+test "a virus never comes when that alone would end the game" {
+    let kept_out: u32 = 0
+    for seed in 0u64..40 {
+        let (game, stage) = game_with([0, 99, 6, 5,  5, 0, 7, 8,  4, 3, 6, 5,  0, 4, 5, 6])
+        game.random = std.rand.seeded(seed)
+        game.next_virus = .Some(4)
+        tap(mut game, mut stage, kit.RIGHT)
+        assert game.phase is .Playing && can_move(game.board)
+        // With the new cell below, a second virus would shut in the corner, the only place left.
+        if game.newest == 12 {
+            assert game.arrival == .StayedAway { place: 4 }
+            kept_out += 1
+        } else {
+            assert game.newest == 0 && game.arrival == .Came { place: 4 }
+        }
+    }
+    assert kept_out > 5 && kept_out < 35
+}
+
+test "no virus shows before a cell of 32, and the first one gives time" {
+    let (game, stage) = game_with([EMPTY; 16])
+    game.wait = FIRST_WAIT
+    for _ in 0..60 {
+        cross(mut game, mut stage, 5, 0)
+        assert game.next_virus.is_none()
+    }
+    game.board = [5, 5, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0]
+    tap(mut game, mut stage, kit.LEFT)
+    assert cells_inside(game.biggest) == 32
+    for _ in 1..FIRST_WAIT {
+        assert game.next_virus.is_none()
+        cross(mut game, mut stage, 6, 0)
+    }
+    assert game.next_virus.is_some()
+}
+
+test "there are never more than two viruses, or three from 2048 on" {
+    let limits: [(u8, u64); 2] = [(THIRD_VIRUS_SIZE - 1, 2), (THIRD_VIRUS_SIZE, 3)]
+    for (biggest, most) in limits {
+        let (game, stage) = game_with([EMPTY; 16])
+        game.biggest = biggest
+        game.wait = 1
+        let seen: u64 = 0
+        for _ in 0..300 {
+            // The lowest row stays free, for the cell that crosses it.
+            if game.next_virus is .Some(place) { if place >= 12 { game.next_virus = .None } }
+            cross(mut game, mut stage, 5, 3)
+            seen = std.num.max(seen, count_of(game.board, VIRUS))
+        }
+        assert seen == most
+    }
+}
+
+test "viruses come faster with bigger cells, but never at once" {
+    let waits: [(u8, u32); 4] = [(FIRST_VIRUS_SIZE, 16), (9, 10), (11, 6), (17, 6)]
+    for (biggest, least) in waits {
+        for i in 0u64..100 {
+            let (game, stage) = game_with([5, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0])
+            game.random = std.rand.seeded(i)
+            game.biggest = biggest
+            game.next_virus = .Some(9)
+            tap(mut game, mut stage, kit.RIGHT)
+            assert game.wait >= least && game.wait < least + MORE_WAIT.to_u32()
+        }
+    }
+}
+
+test "each size from 64 on gets its party once in a game" {
+    let (game, stage) = game_with([6, 6, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0])
+    tap(mut game, mut stage, kit.LEFT)
+    assert game.record == PARTY_SIZE && cells_inside(PARTY_SIZE) == 64
+    for _ in 0..SLIDE_STEPS { tap(mut game, mut stage, 0) }
+    assert is_heard(stage, SOUND_PARTY)
+    game.board = [6, 6, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0]
+    tap(mut game, mut stage, kit.LEFT)
+    assert game.record == 0
+    game.board = [7, 7, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0]
+    tap(mut game, mut stage, kit.LEFT)
+    assert game.record == PARTY_SIZE + 1 && game.party == PARTY_SIZE + 1
+    // The next move ends neither the party nor starts another one.
+    tap(mut game, mut stage, kit.RIGHT)
+    assert game.record == 0 && game.party == PARTY_SIZE + 1 && game.party_time == 1
+    let (small, small_stage) = game_with([5, 5, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0])
+    tap(mut small, mut small_stage, kit.LEFT)
+    assert small.biggest == 6 && small.record == 0
+}
+
+test "whoever is faster than the sliding loses no move, and hears each join" {
+    let (game, stage) = game_with([4, 3, 2, 2,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0])
+    tap(mut game, mut stage, kit.LEFT)
+    tap(mut game, mut stage, kit.LEFT)
+    assert is_heard(stage, SOUND_JOIN + 1)
+    tap(mut game, mut stage, kit.LEFT)
+    assert is_heard(stage, SOUND_JOIN + 2)
+    assert game.moves == 3 && game.board[0] == 5 && stage.score == 4 + 8 + 16
+    // The last one is heard when everything has arrived, once.
+    let heard: u32 = 0
+    let last = kit.Stage.new(1)
+    for _ in 0..SLIDE_STEPS * 2 {
+        tap(mut game, mut last, 0)
+        if is_heard(last, SOUND_JOIN + 3) { heard += 1; break }
+    }
+    assert heard == 1 && game.time == SLIDE_STEPS
+}
+
+test "the game ends when nothing can move or join, and not before" {
+    assert !can_move([1, 2, 1, 2,  2, 1, 2, 1,  1, 2, 1, 2,  2, 1, 2, 1])
+    assert can_move([1, 2, 1, 2,  2, 1, 2, 1,  1, 2, 1, 2,  2, 1, 2, 2])
+    assert can_move([1, 2, 1, 2,  2, 1, 2, 1,  1, 2, 1, 2,  2, 1, 2, 0])
+    // Two viruses side by side don't join, and a place that is shut in by them is no help.
+    assert !can_move([0, 99, 1, 2,  99, 99, 2, 1,  1, 2, 1, 2,  2, 1, 2, 1])
+    let (game, stage) = game_with([3, 4, 3, 4,  4, 3, 4, 3,  3, 4, 3, 4,  0, 5, 6, 7])
+    tap(mut game, mut stage, kit.LEFT)
+    assert game.phase is .Ending && !stage.is_over()
+    let board = game.board
+    for _ in 1..ENDING_STEPS { tap(mut game, mut stage, kit.UP) }
+    assert game.board == board && !stage.is_over()
+    tap(mut game, mut stage, 0)
+    assert stage.is_over() && stage.outcome() is .Lost
+}
+
+test "a number says how many cells are inside" {
+    assert cells_inside(1) == 1 && cells_inside(2) == 2 && cells_inside(3) == 4 && cells_inside(12) == 2048
+}

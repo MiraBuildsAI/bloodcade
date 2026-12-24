@@ -1,0 +1,430 @@
+/// The rules of Mitosis.
+///
+/// Cells lie on a board of four by four places, and each says how many cells are inside. A move slides
+/// all of them as far as they can. Two of the same size that meet join into one of twice the size, but
+/// only once in a move. After each move a small cell is added. The game ends when nothing can move or
+/// join any more.
+///
+/// Our own twist: viruses. One takes an empty place now and then. It never slides, and nothing gets past
+/// it. It shows one move before where it will come, and it stays away when a cell is there by then. When
+/// two cells join right beside a virus, a white cell eats it.
+///
+/// A move counts at once, however fast the player is. That everything takes a moment to slide is only
+/// drawn, so no press ever has to wait.
+namespace mitosis
+
+pub const SIDE: u64 = 4
+pub const PLACE_COUNT: u64 = 16
+
+// What is at a place. Any other number is the size of a cell: size 1 has one cell inside, and each next
+// size twice as many.
+pub const EMPTY: u8 = 0
+pub const VIRUS: u8 = 99
+
+/// One in so many new cells has size 2, and the others size 1.
+priv const BIG_NEW_CHANCE: u64 = 10
+
+/// No virus comes before the player has made a cell of this size: 32. The first one then shows after so
+/// many moves.
+pub const FIRST_VIRUS_SIZE: u8 = 6
+priv const FIRST_WAIT: u32 = 4
+/// How many moves lie between two viruses at first, how many fewer with each bigger size, at least how
+/// many, and up to how many more by chance.
+priv const WAIT: u32 = 16
+priv const LESS_WAIT: u32 = 2
+priv const LEAST_WAIT: u32 = 6
+priv const MORE_WAIT: u64 = 6
+/// There are never more than two at the same time, or three from this size on: 2048.
+priv const MOST_VIRUSES: u32 = 2
+priv const THIRD_VIRUS_SIZE: u8 = 12
+priv const VIRUS_POINTS: u32 = 50
+
+/// The first cell of this size, 64, and of each bigger one is worth a little party.
+pub const PARTY_SIZE: u8 = 7
+
+/// Everything has arrived this many steps after a move. That's when it can be heard.
+pub const SLIDE_STEPS: u32 = 7
+priv const ENDING_STEPS: u32 = 140
+
+/// The places of the sounds in `Game.sounds`. One for each size that comes from joining, up to the
+/// biggest one that has its own, and then the others.
+priv const SOUND_JOIN: u32 = 0
+priv const JOIN_SOUNDS: u32 = 12
+priv const SOUND_SLIDE: u32 = 12
+priv const SOUND_STUCK: u32 = 13
+priv const SOUND_SOON: u32 = 14
+priv const SOUND_VIRUS: u32 = 15
+priv const SOUND_KEPT_OUT: u32 = 16
+priv const SOUND_EATEN: u32 = 17
+priv const SOUND_PARTY: u32 = 18
+priv const SOUND_END: u32 = 19
+
+@derive(Copy, Eq, Show)
+pub enum Phase { Playing, Ending }
+
+/// What the virus that had shown itself did in the last move.
+@derive(Copy, Eq, Show)
+priv enum Arrival {
+    None
+    Came { place: u64 }
+    /// A cell was in its place, or there was no room for it.
+    StayedAway { place: u64 }
+}
+
+pub struct Game {
+    priv random: std.rand.Rng
+    priv phase: Phase
+    priv board: [u8; 16]
+    /// The biggest size so far.
+    priv biggest: u8
+    /// Where a virus will come with the next move.
+    priv next_virus: Option<u64>
+    /// How many moves it is until the next one shows itself.
+    priv wait: u32
+    /// How many viruses have come and were eaten.
+    priv came: u32
+    priv eaten: u32
+    priv moves: u32
+
+    // The last move, for what is seen and heard of it.
+    /// Steps since then.
+    priv time: u32
+    /// The board before it, and its direction, or 0 before the first move.
+    priv before: [u8; 16]
+    priv direction: u8
+    /// Where the new cell is.
+    priv newest: u64
+    /// Where viruses were eaten.
+    priv eaten_at: [bool; 16]
+    priv arrival: Arrival
+    /// The size that was made for the first time, when it's worth a party, or 0.
+    priv record: u8
+
+    /// The last size that had a party, or 0, and the steps since then. It goes on through other moves.
+    priv party: u8
+    priv party_time: u32
+
+    /// The last press that moved nothing, and the steps since then.
+    priv stuck: u8
+    priv stuck_time: u32
+    /// Steps since the start, for things that move by themselves.
+    priv age: u32
+}
+
+pub fn new_game(seed: u32) -> Game {
+    let game = Game {
+        random: std.rand.seeded(seed.to_u64())
+        phase: .Playing
+        board: [EMPTY; 16]
+        biggest: 1
+        next_virus: .None
+        wait: FIRST_WAIT
+        came: 0
+        eaten: 0
+        moves: 0
+        time: SLIDE_STEPS
+        before: [EMPTY; 16]
+        direction: 0
+        newest: 0
+        eaten_at: [false; 16]
+        arrival: .None
+        record: 0
+        party: 0
+        party_time: 0
+        stuck: 0
+        stuck_time: 0
+        age: 0
+    }
+    for _ in 0..2 { add_cell(mut game) }
+    game
+}
+
+/// How many cells are inside one of this size.
+pub fn cells_inside(size: u8) -> u32 requires size > 0 && size < 32 { 1 << (size.to_u32() - 1) }
+
+pub fn Game.phase(game: Game) -> Phase { game.phase }
+
+/// The biggest size so far.
+pub fn Game.biggest(game: Game) -> u8 { game.biggest }
+
+pub fn Game.moves(game: Game) -> u32 { game.moves }
+
+/// How many viruses have come, and how many of them were eaten.
+pub fn Game.virus_counts(game: Game) -> (u32, u32) { (game.came, game.eaten) }
+
+pub fn is_cell(what: u8) -> bool { what != EMPTY && what != VIRUS }
+
+/// Moves on by one step.
+pub fn Game.advance(mut game: Game, input: kit.Input, mut stage: kit.Stage) {
+    game.age += 1
+    game.time += 1
+    game.stuck_time += 1
+    game.party_time += 1
+    if game.time == SLIDE_STEPS { arrive(game, mut stage) }
+    if game.phase is .Ending {
+        if game.time >= ENDING_STEPS { stage.finish(false) }
+        return
+    }
+    let direction = input.pressed & kit.DIRECTIONS
+    if direction == 0 { return }
+    // Whoever is faster than the sliding still hears every move.
+    if game.time < SLIDE_STEPS { arrive(game, mut stage) }
+    push(mut game, direction, mut stage)
+}
+
+// ---- Sliding ----
+
+/// What a move does to a board.
+@derive(Copy)
+priv struct Slide {
+    board: [u8; 16]
+    /// Where everything went, for each place that it was at.
+    to: [u8; 16]
+    /// The places where two have joined.
+    joined: [bool; 16]
+    points: u32
+    has_moved: bool
+}
+
+/// The place `i` of a row or column, counted from the side to which everything slides.
+priv fn place_in(line: u64, i: u64, direction: u8) -> u64 {
+    match direction {
+        kit.LEFT => line * SIDE + i
+        kit.RIGHT => line * SIDE + SIDE - 1 - i
+        kit.UP => i * SIDE + line
+        _ => (SIDE - 1 - i) * SIDE + line
+    }
+}
+
+/// Slides everything in one direction.
+priv fn slide(board: [u8; 16], direction: u8) -> Slide {
+    let slide = Slide { board: [EMPTY; 16], to: [0; 16], joined: [false; 16], points: 0, has_moved: false }
+    for line in 0..SIDE {
+        // The next free place, and the size that would join right before it, or `EMPTY`.
+        let free: u64 = 0
+        let waiting = EMPTY
+        for i in 0..SIDE {
+            let from = place_in(line, i, direction)
+            let what = board[from]
+            if what == EMPTY { continue }
+            if what == VIRUS {
+                slide.board[from] = VIRUS
+                slide.to[from] = from.to_u8()
+                free = i + 1
+                waiting = EMPTY
+                continue
+            }
+            if what == waiting {
+                let to = place_in(line, free - 1, direction)
+                slide.board[to] = what + 1
+                slide.to[from] = to.to_u8()
+                slide.joined[to] = true
+                slide.points += cells_inside(what + 1)
+                slide.has_moved = true
+                waiting = EMPTY
+                continue
+            }
+            let to = place_in(line, free, direction)
+            slide.board[to] = what
+            slide.to[from] = to.to_u8()
+            if to != from { slide.has_moved = true }
+            free += 1
+            waiting = what
+        }
+    }
+    slide
+}
+
+/// The places right beside one, or itself where the board ends.
+priv fn beside(place: u64) -> [u64; 4] {
+    let (x, y) = (place % SIDE, place / SIDE)
+    [
+        if y > 0 { place - SIDE } else { place }
+        if x > 0 { place - 1 } else { place }
+        if x + 1 < SIDE { place + 1 } else { place }
+        if y + 1 < SIDE { place + SIDE } else { place }
+    ]
+}
+
+/// Whether any move would change something.
+priv fn can_move(board: [u8; 16]) -> bool {
+    for place in 0..PLACE_COUNT {
+        if !is_cell(board[place]) { continue }
+        for other in beside(place) {
+            if other != place && (board[other] == EMPTY || board[other] == board[place]) { return true }
+        }
+    }
+    false
+}
+
+priv fn count_of(board: [u8; 16], what: u8) -> u64 {
+    let count: u64 = 0
+    for one in board { if one == what { count += 1 } }
+    count
+}
+
+// ---- A move ----
+
+priv fn push(mut game: Game, direction: u8, mut stage: kit.Stage) {
+    let slide = slide(game.board, direction)
+    if !slide.has_moved {
+        game.stuck = direction
+        game.stuck_time = 0
+        stage.play(SOUND_STUCK)
+        return
+    }
+    game.moves += 1
+    game.time = 0
+    game.before = game.board
+    game.direction = direction
+    game.board = slide.board
+    stage.score += slide.points
+    stage.play(SOUND_SLIDE)
+    game.eat_viruses(slide.joined, mut stage)
+    game.record = 0
+    for size in game.board {
+        if !is_cell(size) || size <= game.biggest { continue }
+        game.biggest = size
+        if size >= PARTY_SIZE { game.record = size }
+    }
+    if game.record != 0 {
+        game.party = game.record
+        game.party_time = 0
+    }
+    add_cell(mut game)
+    move_viruses(mut game)
+    if !can_move(game.board) { game.phase = .Ending }
+}
+
+/// White cells eat the viruses beside which two cells have joined.
+priv fn Game.eat_viruses(mut game: Game, joined: [bool; 16], mut stage: kit.Stage) {
+    game.eaten_at = [false; 16]
+    for place in 0..PLACE_COUNT {
+        if game.board[place] != VIRUS { continue }
+        for other in beside(place) { if joined[other] { game.eaten_at[place] = true } }
+        if !game.eaten_at[place] { continue }
+        game.board[place] = EMPTY
+        game.eaten += 1
+        stage.score += VIRUS_POINTS
+    }
+}
+
+/// Adds a small cell to an empty place. It leaves out where a virus was just eaten and where the next
+/// one will come, as long as there's any other place.
+priv fn add_cell(mut game: Game) {
+    let is_free: [bool; 16] = [false; 16]
+    let count: u64 = 0
+    for place in 0..PLACE_COUNT {
+        if game.board[place] != EMPTY || game.eaten_at[place] || game.next_virus == .Some(place) { continue }
+        is_free[place] = true
+        count += 1
+    }
+    if count == 0 {
+        for place in 0..PLACE_COUNT {
+            is_free[place] = game.board[place] == EMPTY
+            if is_free[place] { count += 1 }
+        }
+    }
+    game.newest = game.pick(is_free, count)
+    game.board[game.newest] = if game.random.below(BIG_NEW_CHANCE) == 0 { 2 } else { 1 }
+}
+
+/// One of `count` places, by chance.
+priv fn Game.pick(mut game: Game, is_free: [bool; 16], count: u64) -> u64 {
+    let left = game.random.below(count)
+    for place in 0..PLACE_COUNT {
+        if !is_free[place] { continue }
+        if left == 0 { return place }
+        left -= 1
+    }
+    0
+}
+
+/// Brings the virus that has shown itself, or counts to the next one.
+priv fn move_viruses(mut game: Game) {
+    game.arrival = .None
+    if game.next_virus is .Some(place) {
+        game.next_virus = .None
+        game.wait = std.num.max(WAIT - std.num.min((game.biggest - FIRST_VIRUS_SIZE).to_u32() * LESS_WAIT, WAIT), LEAST_WAIT) + game.random.below(MORE_WAIT).to_u32()
+        // It never takes the last empty place, and never ends the game.
+        let board = game.board
+        board[place] = VIRUS
+        if game.board[place] == EMPTY && count_of(board, EMPTY) > 0 && can_move(board) {
+            game.board = board
+            game.came += 1
+            game.arrival = .Came { place }
+        } else {
+            game.arrival = .StayedAway { place }
+        }
+        return
+    }
+    let most = if game.biggest >= THIRD_VIRUS_SIZE { MOST_VIRUSES + 1 } else { MOST_VIRUSES }
+    if game.biggest < FIRST_VIRUS_SIZE || count_of(game.board, VIRUS) >= most.to_u64() { return }
+    game.wait -= std.num.min(game.wait, 1)
+    let count = count_of(game.board, EMPTY)
+    if game.wait > 0 || count < 2 { return }
+    let is_free: [bool; 16] = [false; 16]
+    for place in 0..PLACE_COUNT { is_free[place] = game.board[place] == EMPTY }
+    game.next_virus = .Some(game.pick(is_free, count))
+}
+
+// ---- What is heard and thrown around ----
+
+/// The middle of a place on the screen.
+pub fn middle_of(place: u64) -> (i32, i32) {
+    (BOARD_X + (place % SIDE).to_i32() * PITCH + PITCH / 2, BOARD_Y + (place / SIDE).to_i32() * PITCH + PITCH / 2)
+}
+
+/// The top left corner of the board on the screen, and how far it is from one place to the next.
+pub const BOARD_X: i32 = 4
+pub const BOARD_Y: i32 = 20
+pub const PITCH: i32 = 34
+
+/// Everything has arrived: joined cells can be heard, the biggest one only.
+priv fn arrive(game: Game, mut stage: kit.Stage) {
+    if game.direction == 0 { return }
+    let slide = slide(game.before, game.direction)
+    let biggest: u8 = 0
+    for place in 0..PLACE_COUNT {
+        let (x, y) = middle_of(place)
+        if slide.joined[place] {
+            let size = slide.board[place]
+            biggest = std.num.max(biggest, size)
+            stage.burst(x, y, kit.PEACH, 3 + size.to_u32())
+            if size == game.record { for color in [kit.GOLD, kit.BONE, kit.CORAL] { stage.burst(x, y, color, 14) } }
+        }
+        if game.eaten_at[place] {
+            stage.burst(x, y, kit.GREEN, 12)
+            stage.show_points(VIRUS_POINTS, x, y - 10)
+            stage.play(SOUND_EATEN)
+        }
+    }
+    if biggest > 0 { stage.play(SOUND_JOIN + std.num.min(biggest.to_u32() - 2, JOIN_SOUNDS - 1)) }
+    if game.record > 0 { stage.play(SOUND_PARTY) }
+    match game.arrival {
+        .None => {}
+        .Came { place } => stage.play(SOUND_VIRUS)
+        .StayedAway { place } => stage.play(SOUND_KEPT_OUT)
+    }
+    if game.next_virus.is_some() { stage.play(SOUND_SOON) }
+    if game.phase is .Ending { stage.play(SOUND_END) }
+}
+
+/// Adds everything that decides what happens next.
+priv fn add_state(game: Game, mut hash: kit.Hash) {
+    // A copy, since asking for a number moves the real one on.
+    let random = game.random.clone()
+    hash.add(random.next())
+    hash.add(match game.phase { .Playing => 0, .Ending => 1 })
+    hash.add_bytes(game.board)
+    hash.add_bytes(game.before)
+    let eaten_at: u64 = 0
+    for place in 0..PLACE_COUNT { eaten_at = eaten_at << 1 | (if game.eaten_at[place] { 1 } else { 0 }) }
+    let arrival: u64 = match game.arrival { .None => 0, .Came { place } => 1 + place, .StayedAway { place } => 17 + place }
+    let next_virus = if game.next_virus is .Some(place) { place + 1 } else { 0 }
+    hash.add(eaten_at << 32 | arrival << 16 | next_virus)
+    hash.add(game.biggest.to_u64() << 40 | game.record.to_u64() << 32 | game.wait.to_u64())
+    hash.add(game.came.to_u64() << 32 | game.eaten.to_u64())
+    hash.add(game.moves.to_u64() << 32 | game.time.to_u64())
+    hash.add(game.direction.to_u64() << 32 | game.age.to_u64())
+}

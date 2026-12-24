@@ -1,0 +1,101 @@
+/// A robot that thinks ahead. It plays for tests and measurements.
+///
+/// It tries each move, then a small cell in every place where one could come, then each move again, and
+/// goes on like that when little is free. It takes the move that leaves the best boards on average.
+namespace mitosis
+
+/// One move in this many steps.
+priv const ROBOT_PACE: u32 = 10
+
+/// How good a board is, see `worth_of`.
+priv const LOST_WORTH: i64 = -200_000
+priv const EMPTY_WORTH: i64 = 270
+priv const JOIN_WORTH: i64 = 700
+priv const VIRUS_WORTH: i64 = -500
+
+/// The buttons to hold in the next step: one short press for each move.
+priv fn robot_buttons(game: Game) -> u8 {
+    if !(game.phase is .Playing) || game.age % ROBOT_PACE != 0 { return 0 }
+    let count = count_of(game.board, EMPTY)
+    let depth: u32 = if count > 5 { 1 } else if count > 2 { 2 } else { 3 }
+    let best: u8 = 0
+    let best_worth = std.i64.MIN
+    for direction in SIDES {
+        let slide = slide(game.board, direction)
+        if !slide.has_moved { continue }
+        let board = without_eaten(slide)
+        if game.next_virus is .Some(place) { if board[place] == EMPTY && count_of(board, EMPTY) > 2 { board[place] = VIRUS } }
+        let worth = worth_after_new(board, depth) + slide.points.to_i64()
+        if worth > best_worth {
+            best = direction
+            best_worth = worth
+        }
+    }
+    best
+}
+
+priv const SIDES: [u8; 4] = [kit.UP, kit.LEFT, kit.DOWN, kit.RIGHT]
+
+/// The board after a move, once white cells have eaten the viruses beside joined cells.
+priv fn without_eaten(slide: Slide) -> [u8; 16] {
+    let board = slide.board
+    for place in 0..PLACE_COUNT {
+        if board[place] != VIRUS { continue }
+        for other in beside(place) { if slide.joined[other] { board[place] = EMPTY } }
+    }
+    board
+}
+
+/// How good a board is on average, once a new cell has come.
+priv fn worth_after_new(board: [u8; 16], depth: u32) -> i64 {
+    let sum: i64 = 0
+    let count: i64 = 0
+    for place in 0..PLACE_COUNT {
+        if board[place] != EMPTY { continue }
+        let next = board
+        next[place] = 1
+        sum += worth_of_best(next, depth)
+        count += 1
+    }
+    if count == 0 { return worth_of(board) }
+    sum / count
+}
+
+/// How good a board is with the best move.
+priv fn worth_of_best(board: [u8; 16], depth: u32) -> i64 {
+    let best = std.i64.MIN
+    for direction in SIDES {
+        let slide = slide(board, direction)
+        if !slide.has_moved { continue }
+        let after = without_eaten(slide)
+        let worth = if depth > 1 { worth_after_new(after, depth - 1) } else { worth_of(after) }
+        best = std.num.max(best, worth)
+    }
+    if best == std.i64.MIN { LOST_WORTH } else { best }
+}
+
+/// How good a board looks. Empty places and pairs are good. In every row and column the sizes should
+/// only go up or only go down, and that matters most for the big ones.
+priv fn worth_of(board: [u8; 16]) -> i64 {
+    let worth: i64 = 0
+    for line in 0..SIDE { for direction in [kit.LEFT, kit.UP] {
+        let up: i64 = 0
+        let down: i64 = 0
+        let last: i64 = 0
+        for i in 0..SIDE {
+            let what = board[place_in(line, i, direction)]
+            if what == EMPTY { worth += EMPTY_WORTH }
+            if what == VIRUS { worth += VIRUS_WORTH }
+            let size: i64 = if is_cell(what) { what.to_i64() } else { 0 }
+            if size > 0 && size == last { worth += JOIN_WORTH }
+            if i > 0 {
+                let step = size * size * size * size - last * last * last * last
+                if step > 0 { up += step } else { down -= step }
+            }
+            worth -= size * size * size * 4
+            last = size
+        }
+        worth -= std.num.min(up, down) * 47
+    } }
+    worth
+}

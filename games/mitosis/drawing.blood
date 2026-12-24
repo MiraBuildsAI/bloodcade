@@ -1,0 +1,283 @@
+/// How Mitosis looks. Nothing here changes the game.
+///
+/// The rules move everything at once. What is drawn catches up: for a few steps after a move everything
+/// slides to where it already is, and only then joined cells wobble and the new one grows.
+namespace mitosis
+
+/// For how many steps after everything has arrived a joined cell wobbles, a new one or a virus grows,
+/// and a white cell flies off.
+priv const WOBBLE_STEPS: u32 = 22
+priv const GROW_STEPS: u32 = 8
+priv const LEAVE_STEPS: u32 = 26
+/// How long the party for a new size goes on.
+priv const PARTY_STEPS: u32 = 150
+/// How much wider a joined cell is in each step, in pixels. It's as much lower.
+priv const WOBBLE: [i32; 22] = [9, 9, 8, 6, 3, 0, -3, -5, -5, -4, -3, -1, 1, 2, 3, 3, 2, 1, 0, -1, -1, 0]
+/// How far everything leans after a press that moves nothing.
+priv const LEAN: [i32; 6] = [1, 2, 3, 2, 1, 1]
+
+/// The side of a picture of a cell.
+priv const CELL_SIZE: i32 = 30
+/// The color that flows between two cells of each size when they join.
+priv const BODY_COLORS: [u8; 14] = [
+    kit.PEACH, kit.BLUE, kit.CORAL, kit.GOLD, kit.MAROON, kit.BLUE, kit.PEACH
+    kit.MAROON, kit.GOLD, kit.BLUE, kit.RED, kit.BONE, kit.RED, kit.GOLD
+]
+/// The color of each number, and how far down it is. The last ones have a dark edge around them.
+priv const NUMBER_COLORS: [u8; 14] = [
+    kit.INK, kit.BONE, kit.INK, kit.INK, kit.BONE, kit.BONE, kit.INK
+    kit.BONE, kit.INK, kit.BONE, kit.BONE, kit.BONE, kit.BONE, kit.BONE
+]
+priv const NUMBER_TOPS: [i32; 14] = [11, 11, 11, 11, 11, 11, 16, 12, 16, 16, 15, 16, 15, 17]
+priv const FIRST_EDGED: u8 = 10
+
+/// Where the eyes are in a picture: from the left, how far apart, from the top, and how big. The first
+/// size with eyes comes first.
+@derive(Copy)
+priv struct Eyes { x: i32, next: i32, y: i32, width: i32, height: i32 }
+priv const FIRST_WITH_EYES: u8 = 7
+priv const EYES: [Eyes; 8] = [
+    Eyes { x: 10, next: 7, y: 9, width: 3, height: 4 }
+    Eyes { x: 9, next: 9, y: 5, width: 3, height: 4 }
+    Eyes { x: 9, next: 9, y: 8, width: 3, height: 4 }
+    Eyes { x: 10, next: 7, y: 9, width: 3, height: 4 }
+    Eyes { x: 10, next: 0, y: 4, width: 9, height: 7 }
+    Eyes { x: 10, next: 7, y: 9, width: 3, height: 4 }
+    Eyes { x: 9, next: 9, y: 8, width: 3, height: 4 }
+    Eyes { x: 8, next: 9, y: 9, width: 5, height: 5 }
+]
+
+priv fn draw_game(game: Game, stage: kit.Stage, view: kit.View, mut screen: kit.Screen) {
+    screen.flow(if view.is_calm { 0 } else { game.age }, 0, kit.BAR_HEIGHT, kit.WIDTH, kit.HEIGHT - kit.BAR_HEIGHT)
+    game.draw_board(view.is_calm, mut screen)
+    screen.rect(kit.INK, 0, 0, kit.WIDTH, kit.BAR_HEIGHT)
+    screen.score_line(CELL_ICON, stage.score, view.best)
+    game.draw_strip(view.is_calm, mut screen)
+}
+
+// ---- The board ----
+
+priv fn Game.draw_board(game: Game, is_calm: bool, mut screen: kit.Screen) {
+    for place in 0..PLACE_COUNT {
+        let (x, y) = middle_of(place)
+        draw_hollow(x, y, mut screen)
+    }
+    if game.time < SLIDE_STEPS { game.draw_sliding(mut screen) } else { game.draw_still(is_calm, mut screen) }
+}
+
+/// The dent in which a cell lies.
+priv fn draw_hollow(x: i32, y: i32, mut screen: kit.Screen) {
+    screen.rect(kit.DUSK, x - 14, y - 16, 28, 32)
+    screen.rect(kit.DUSK, x - 16, y - 14, 32, 28)
+    screen.rect(kit.DUSK, x - 15, y - 15, 30, 30)
+    screen.rect(kit.INK, x - 13, y - 15, 26, 30)
+    screen.rect(kit.INK, x - 15, y - 13, 30, 26)
+    screen.rect(kit.INK, x - 14, y - 14, 28, 28)
+}
+
+/// Everything on its way from where it was before the move.
+priv fn Game.draw_sliding(game: Game, mut screen: kit.Screen) {
+    let slide = slide(game.before, game.direction)
+    // Fast at first, and slower towards the end.
+    let left = (SLIDE_STEPS - game.time).to_i32()
+    let full = SLIDE_STEPS.to_i32()
+    let places: [(i32, i32); 16] = [(0, 0); 16]
+    for from in 0..PLACE_COUNT {
+        let (x, y) = middle_of(from)
+        let (to_x, to_y) = middle_of(slide.to[from].to_u64())
+        places[from] = (to_x + (x - to_x) * left * left / (full * full), to_y + (y - to_y) * left * left / (full * full))
+    }
+    // Two that are about to join already flow into each other.
+    for from in 0..PLACE_COUNT {
+        if !is_cell(game.before[from]) || !slide.joined[slide.to[from].to_u64()] { continue }
+        for other in from + 1..PLACE_COUNT {
+            if !is_cell(game.before[other]) || slide.to[other] != slide.to[from] { continue }
+            draw_neck(places[from], places[other], BODY_COLORS[art_of(game.before[from])], mut screen)
+        }
+    }
+    for from in 0..PLACE_COUNT {
+        let (x, y) = places[from]
+        let what = game.before[from]
+        if what == VIRUS { draw_virus(x, y, 0, mut screen) }
+        if is_cell(what) { draw_cell(what, x, y, 0, mut screen) }
+    }
+    for place in 0..PLACE_COUNT {
+        if !game.eaten_at[place] { continue }
+        let (x, y) = middle_of(place)
+        screen.picture(WHITE_CELL, x - 12, y - 11 - left * 7)
+    }
+    // The virus that comes with this move is still a shadow.
+    if game.arrival is .Came { place } { game.draw_shadow(place, mut screen) }
+}
+
+/// What flows between two cells that are close enough.
+priv fn draw_neck(one: (i32, i32), other: (i32, i32), color: u8, mut screen: kit.Screen) {
+    let ((x, y), (other_x, other_y)) = (one, other)
+    let way = (x - other_x).abs() + (y - other_y).abs()
+    if way > PITCH { return }
+    let half = (PITCH - way) / 4 + 3
+    let (left, top) = (std.num.min(x, other_x), std.num.min(y, other_y))
+    if y == other_y { screen.rect(color, left, y - half, way, half * 2) } else { screen.rect(color, x - half, top, half * 2, way) }
+}
+
+/// Everything where it is, with what has just joined or come still moving.
+priv fn Game.draw_still(game: Game, is_calm: bool, mut screen: kit.Screen) {
+    let since = game.time - SLIDE_STEPS
+    let joined = if game.direction == 0 { [false; 16] } else { slide(game.before, game.direction).joined }
+    let is_across = game.direction & (kit.LEFT | kit.RIGHT) != 0
+    let (lean_x, lean_y) = if is_calm || game.stuck == 0 || game.stuck_time >= LEAN.len().to_u32() { (0i32, 0i32) } else {
+        let way = LEAN[game.stuck_time.to_u64()]
+        match game.stuck { kit.LEFT => (0 - way, 0i32), kit.RIGHT => (way, 0i32), kit.UP => (0i32, 0 - way), _ => (0i32, way) }
+    }
+    if game.next_virus is .Some(place) { if game.board[place] == EMPTY { game.draw_shadow(place, mut screen) } }
+    for place in 0..PLACE_COUNT {
+        let what = game.board[place]
+        let (middle_x, middle_y) = middle_of(place)
+        let (x, y) = (middle_x + lean_x, middle_y + lean_y)
+        if what == VIRUS {
+            let is_new = game.arrival == .Came { place }
+            draw_virus(middle_x, middle_y, if is_new && since < GROW_STEPS { 28 - since.to_i32() * 3 } else { 0 }, mut screen)
+        } else if what != EMPTY {
+            if place == game.newest && since < GROW_STEPS && game.direction != 0 {
+                draw_scaled(CELLS[art_of(what)], x, y, 6 + since.to_i32() * 3, 6 + since.to_i32() * 3, 0, mut screen)
+                continue
+            }
+            let is_wobbling = joined[place] && since < WOBBLE_STEPS && !is_calm
+            let wobble = if is_wobbling { WOBBLE[since.to_u64()] } else { 0 }
+            if joined[place] && since < 2 {
+                draw_scaled(CELLS[art_of(what)], x, y, CELL_SIZE + wobble, CELL_SIZE - wobble, kit.BONE, mut screen)
+                continue
+            }
+            draw_cell(what, x, y, if is_across { wobble } else { 0 - wobble }, mut screen)
+            // Each blinks at another time.
+            if (game.age % 260 + place.to_u32() * 53) % 260 < 7 && wobble == 0 && !is_calm { close_eyes(what, x, y, mut screen) }
+        }
+    }
+    if since >= LEAVE_STEPS { return }
+    for place in 0..PLACE_COUNT {
+        if !game.eaten_at[place] { continue }
+        let (x, y) = middle_of(place)
+        // Full and happy, it goes up again.
+        let up = if is_calm || since < 10 { 0 } else { (since - 10).to_i32() * (since - 10).to_i32() / 2 }
+        screen.picture(WHITE_CELL, x - 12, y - 11 - up)
+    }
+}
+
+/// Where a virus will come: a dark one that comes and goes.
+priv fn Game.draw_shadow(game: Game, place: u64, mut screen: kit.Screen) {
+    let (x, y) = middle_of(place)
+    let size: i32 = if game.age / 12 % 2 == 0 { 24 } else { 28 }
+    draw_scaled(VIRUS_ART, x, y, size, size, kit.MAROON, mut screen)
+    screen.text("!", x - 1, y - 3, kit.GOLD)
+}
+
+/// A virus, `less` pixels smaller than a whole one.
+priv fn draw_virus(x: i32, y: i32, less: i32, mut screen: kit.Screen) {
+    if less == 0 { screen.picture(VIRUS_ART, x - 14, y - 14) } else { draw_scaled(VIRUS_ART, x, y, 28 - less, 28 - less, 0, mut screen) }
+}
+
+/// The picture for a size.
+priv fn art_of(size: u8) -> u64 { std.num.min(size.to_u64() - 1, CELLS.len() - 1) }
+
+/// A cell with its number, some pixels wider and as much lower.
+priv fn draw_cell(size: u8, x: i32, y: i32, wider: i32, mut screen: kit.Screen) {
+    let art = art_of(size)
+    if wider == 0 { screen.picture(CELLS[art], x - CELL_SIZE / 2, y - CELL_SIZE / 2) }
+    else { draw_scaled(CELLS[art], x, y, CELL_SIZE + wider, CELL_SIZE - wider, 0, mut screen) }
+    let number = cells_inside(size)
+    let text = if number < 100_000 { "$number" } else { "${number / 1000}K" }
+    let left = x - kit.text_width(text) / 2
+    let top = y - CELL_SIZE / 2 + NUMBER_TOPS[art]
+    if size >= FIRST_EDGED {
+        for i in 0i32..9 { if i != 4 { screen.text(text, left + i % 3 - 1, top + i / 3 - 1, kit.INK) } }
+    }
+    screen.text(text, left, top, NUMBER_COLORS[art])
+}
+
+priv fn close_eyes(size: u8, x: i32, y: i32, mut screen: kit.Screen) {
+    if size < FIRST_WITH_EYES { return }
+    let art = art_of(size)
+    let eyes = EYES[art + 1 - FIRST_WITH_EYES.to_u64()]
+    for left in [eyes.x, eyes.x + eyes.next] {
+        let (eye_x, eye_y) = (x - CELL_SIZE / 2 + left, y - CELL_SIZE / 2 + eyes.y)
+        screen.rect(BODY_COLORS[art], eye_x, eye_y, eyes.width, eyes.height)
+        screen.rect(kit.INK, eye_x, eye_y + eyes.height / 2, eyes.width, 1)
+    }
+}
+
+/// A picture around a place, as wide and high as you like. With a `color` other than 0 it's only a shape.
+priv fn draw_scaled(art: kit.Picture, x: i32, y: i32, width: i32, height: i32, color: u8, mut screen: kit.Screen) {
+    if width <= 0 || height <= 0 { return }
+    let (art_width, art_height) = (art.width.to_i32(), art.height.to_i32())
+    for row in 0..height {
+        let line = row * art_height / height * art_width
+        for column in 0..width {
+            let pixel = art.pixels[(line + column * art_width / width).to_u64()]
+            if pixel != kit.CLEAR { screen.dot(if color == 0 { pixel } else { color }, x - width / 2 + column, y - height / 2 + row) }
+        }
+    }
+}
+
+// ---- Below the board ----
+
+/// A few words, and the shape of the next size.
+priv fn Game.draw_strip(game: Game, is_calm: bool, mut screen: kit.Screen) {
+    if game.phase is .Ending && game.time >= SLIDE_STEPS {
+        screen.text_centered("NO MOVE LEFT.", 170, kit.BONE)
+        return
+    }
+    if game.party != 0 && game.party_time >= SLIDE_STEPS && game.party_time < PARTY_STEPS {
+        let color = if is_calm || game.party_time / 8 % 2 == 0 { kit.GOLD } else { kit.BONE }
+        screen.text_centered("YOUR FIRST ${cells_inside(game.party)}!", 170, color)
+        return
+    }
+    if hint_of(game) is .Some((first, second)) {
+        screen.text_centered(first, 165, kit.GOLD)
+        screen.text_centered(second, 176, kit.GOLD)
+        return
+    }
+    screen.text("BIGGEST", 8, 165, kit.CORAL)
+    screen.text("${cells_inside(game.biggest)}", 8, 176, kit.BONE)
+    screen.text("NEXT", 83, 170, kit.CORAL)
+    draw_scaled(CELLS[art_of(game.biggest + 1)], 126, 174, 26, 26, kit.MAROON, mut screen)
+    screen.text("?", 124, 171, kit.PEACH)
+}
+
+/// What a beginner needs to know now, in two lines. Each goes away once the player has done it.
+priv fn hint_of(game: Game) -> Option<(str, str)> {
+    if game.phase is .Ending { return .None }
+    if game.biggest < 3 { return .Some(("SLIDE THEM ALL AT ONCE.", "TWO OF THE SAME JOIN.")) }
+    if game.came == 0 && game.next_virus.is_some() { return .Some(("A VIRUS COMES THERE.", "A CELL CAN KEEP IT OUT.")) }
+    if game.eaten == 0 && count_of(game.board, VIRUS) > 0 { return .Some(("JOIN TWO RIGHT BESIDE IT,", "AND IT GETS EATEN.")) }
+    .None
+}
+
+// ---- The menu ----
+
+/// The steps between two moves in the menu's picture. Each move joins what the one before has made, and
+/// the last one gets the virus eaten.
+priv const COVER_PACE: u32 = 48
+priv const COVER_MOVES: [u8; 6] = [kit.RIGHT, kit.RIGHT, kit.UP, kit.LEFT, kit.LEFT, kit.LEFT]
+priv const COVER_BOARD: [u8; 16] = [7, 6, 5, 4, VIRUS, 3, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0]
+
+/// The menu's picture: a small cell that ends up as a big one, over and over.
+priv fn draw_cover(tick: u32, mut screen: kit.Screen) {
+    let time = tick % (COVER_PACE * (COVER_MOVES.len().to_u32() + 3))
+    let game = new_game(3)
+    let stage = kit.Stage.new(1)
+    game.board = COVER_BOARD
+    game.biggest = 7
+    game.wait = 99
+    for i in 0..COVER_MOVES.len() {
+        let at = COVER_PACE * (i.to_u32() + 1)
+        if time < at { break }
+        push(mut game, COVER_MOVES[i], mut stage)
+        game.time = time - at
+    }
+    game.age = tick
+    screen.clear(kit.INK)
+    screen.flow(tick, 0, 0, kit.WIDTH, 96)
+    screen.shift(0, 2 - BOARD_Y)
+    game.draw_board(false, mut screen)
+    screen.shift(0, 0)
+}

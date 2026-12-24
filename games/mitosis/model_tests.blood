@@ -1,0 +1,162 @@
+/// The rules of Mitosis once more, written to be obvious instead of fast, to compare the real game with
+/// after every step. It keeps the real numbers instead of sizes: 0 is an empty place, -1 a virus, and
+/// anything else how many cells are inside. It cuts rows and columns into lists, and joins those. It
+/// shares nothing with `rules.blood` but the numbers of the buttons and how random numbers are drawn.
+namespace mitosis
+
+priv struct Model {
+    random: std.rand.Rng
+    board: Vec<i32>
+    largest: i32
+    /// Where the next virus will come, or -1.
+    warned: i32
+    wait: i32
+    came: i32
+    eaten: i32
+    moves: i32
+    score: i32
+    /// Steps since the last move, and whether it was the last one of all.
+    since: i32
+    is_ending: bool
+    is_over: bool
+}
+
+priv fn new_model(seed: u32) -> Model {
+    let model = Model { random: std.rand.seeded(seed.to_u64()), board: [0 for _ in 0..16], largest: 1, warned: -1, wait: 4, came: 0, eaten: 0, moves: 0, score: 0, since: 7, is_ending: false, is_over: false }
+    model.grow([])
+    model.grow([])
+    model
+}
+
+/// Puts a new cell into one of the empty places, but not one of `avoid` if there's another.
+priv fn Model.grow(mut model: Model, avoid: Vec<i32>) {
+    let places = [i for i in 0i32..16 if model.board[i.to_u64()] == 0 && !avoid.contains(i)]
+    if places.is_empty() { places = [i for i in 0i32..16 if model.board[i.to_u64()] == 0] }
+    let place = places[model.random.below(places.len())]
+    model.board[place.to_u64()] = if model.random.below(10) == 0 { 2 } else { 1 }
+}
+
+/// The places of the four rows or columns, each from the side to which everything slides.
+priv fn lines_for(direction: u8) -> Vec<Vec<u64>> {
+    let lines: Vec<Vec<u64>> = []
+    for n in 0u64..4 {
+        let across = direction == kit.LEFT || direction == kit.RIGHT
+        let line: Vec<u64> = [place for place in 0u64..16 if (if across { place / 4 } else { place % 4 }) == n]
+        if direction == kit.RIGHT || direction == kit.DOWN { line = [line[3 - i] for i in 0u64..4] }
+        lines.push(line)
+    }
+    lines
+}
+
+/// Joins what's between two walls. Gives the numbers, and which of them come from joining.
+priv fn join_up(part: Vec<i32>) -> (Vec<i32>, Vec<bool>) {
+    let cells = [number for number in part if number != 0]
+    let numbers: Vec<i32> = []
+    let are_new: Vec<bool> = []
+    let i: u64 = 0
+    while i < cells.len() {
+        let is_pair = i + 1 < cells.len() && cells[i] == cells[i + 1]
+        numbers.push(if is_pair { cells[i] * 2 } else { cells[i] })
+        are_new.push(is_pair)
+        i += if is_pair { 2 } else { 1 }
+    }
+    while numbers.len() < part.len() {
+        numbers.push(0)
+        are_new.push(false)
+    }
+    (numbers, are_new)
+}
+
+priv fn Model.touches(model: Model, place: u64, other: u64) -> bool {
+    let (x, y) = ((place % 4).to_i32() - (other % 4).to_i32(), (place / 4).to_i32() - (other / 4).to_i32())
+    x * x + y * y == 1
+}
+
+priv fn Model.can_go_on(model: Model) -> bool {
+    for one in 0u64..16 {
+        for other in 0u64..16 {
+            if model.touches(one, other) && model.board[one] > 0 && (model.board[other] == 0 || model.board[other] == model.board[one]) { return true }
+        }
+    }
+    false
+}
+
+priv fn Model.count(model: Model, number: i32) -> i32 { [one for one in model.board if one == number].len().to_i32() }
+
+priv fn advance_model(mut model: Model, pressed: u8) {
+    model.since += 1
+    if model.is_ending {
+        if model.since >= 140 { model.is_over = true }
+        return
+    }
+    if pressed & kit.DIRECTIONS == 0 { return }
+    let board = model.board.clone()
+    let joins: Vec<u64> = []
+    for line in lines_for(pressed & kit.DIRECTIONS) {
+        // Viruses are walls between the parts.
+        let start: u64 = 0
+        for end in 0u64..=4 {
+            if end < 4 && board[line[end]] != -1 { continue }
+            let (numbers, are_new) = join_up([board[line[i]] for i in start..end])
+            for i in start..end {
+                model.board[line[i]] = numbers[i - start]
+                if !are_new[i - start] { continue }
+                joins.push(line[i])
+                model.score += numbers[i - start]
+            }
+            start = end + 1
+        }
+    }
+    if model.board == board { return }
+    model.moves += 1
+    model.since = 0
+    let avoid: Vec<i32> = [model.warned]
+    for place in 0u64..16 {
+        if model.board[place] != -1 || [join for join in joins if model.touches(place, join)].is_empty() { continue }
+        model.board[place] = 0
+        model.score += 50
+        model.eaten += 1
+        avoid.push(place.to_i32())
+    }
+    for number in model.board { model.largest = std.num.max(model.largest, number) }
+    model.grow(avoid)
+    model.go_on_with_viruses()
+    model.is_ending = !model.can_go_on()
+}
+
+priv fn Model.go_on_with_viruses(mut model: Model) {
+    if model.warned >= 0 {
+        let place = model.warned.to_u64()
+        model.warned = -1
+        // 16 moves from 32 on, 14 from 64 on, and so on down to 6, and up to 5 more.
+        let wait: i32 = 16
+        let number: i32 = 32
+        while number < model.largest && wait > 6 {
+            number *= 2
+            wait -= 2
+        }
+        model.wait = wait + model.random.below(6).to_i32()
+        if model.board[place] != 0 { return }
+        model.board[place] = -1
+        if model.count(0) > 0 && model.can_go_on() { model.came += 1 } else { model.board[place] = 0 }
+        return
+    }
+    if model.largest < 32 || model.count(-1) >= (if model.largest >= 2048 { 3 } else { 2 }) { return }
+    if model.wait > 0 { model.wait -= 1 }
+    if model.wait > 0 || model.count(0) < 2 { return }
+    let places = [i for i in 0i32..16 if model.board[i.to_u64()] == 0]
+    model.warned = places[model.random.below(places.len())]
+}
+
+/// Fails if the game isn't as the model says.
+priv fn check_model(model: Model, game: Game, stage: kit.Stage) {
+    for place in 0u64..16 {
+        let what = game.board[place]
+        assert model.board[place] == (if what == EMPTY { 0 } else if what == VIRUS { -1 } else { cells_inside(what).to_i32() })
+    }
+    assert stage.score.to_i32() == model.score && stage.is_over() == model.is_over
+    assert game.phase is .Ending == model.is_ending && game.time.to_i32() == model.since
+    assert cells_inside(game.biggest).to_i32() == model.largest && game.moves.to_i32() == model.moves
+    assert (if game.next_virus is .Some(place) { place.to_i32() } else { -1 }) == model.warned
+    assert game.wait.to_i32() == model.wait && game.came.to_i32() == model.came && game.eaten.to_i32() == model.eaten
+}

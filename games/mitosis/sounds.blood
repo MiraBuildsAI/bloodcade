@@ -1,0 +1,70 @@
+/// Every sound in Mitosis, as text. See `kit/tune.blood` for how to read it.
+namespace mitosis
+
+priv fn game_sounds() -> Vec<kit.Tune> {
+    let sounds: Vec<kit.Tune> = []
+    for sound in JOINS { sounds.push(sound.clone()) }
+    for sound in [SLIDING.clone(), STUCK.clone(), SOON.clone(), COMES.clone(), KEPT_OUT.clone(), EATEN.clone(), PARTY.clone(), END.clone()] { sounds.push(sound.clone()) }
+    sounds
+}
+
+/// Two cells flow into each other: the bigger, the deeper. The higher part is for small speakers.
+priv const JOINS: [kit.Tune; 12] = [
+    join("g5 c6 - .", "g4 c5 - .")
+    join("e5 a5 - .", "e4 a4 - .")
+    join("d5 g5 - .", "d4 g4 - .")
+    join("c5 e5 - .", "c4 e4 - .")
+    join("a4 d5 - .", "a3 d4 - .")
+    join("g4 c5 - .", "g3 c4 - .")
+    join("e4 a4 - - .", "e3 a3 - - .")
+    join("d4 g4 - - .", "d3 g3 - - .")
+    join("c4 e4 - - .", "c3 e3 - - .")
+    join("a3 d4 - - - .", "a2 d3 - - - .")
+    join("g3 c4 - - - .", "g2 c3 - - - .")
+    join("e3 a3 - - - - .", "e2 a2 - - - - .")
+]
+
+priv fn join(high: str, low: str) -> kit.Tune {
+    kit.tune(44, [kit.sliding_part(.Reed, 15, 2, high), kit.sliding_part(.Flute, 52, 2, low)])
+}
+
+/// Everything slides. It is heard with every move.
+priv const SLIDING: kit.Tune = kit.tune(24, [kit.part(.Noise, 7, "c6 c5 c4 .")])
+priv const STUCK: kit.Tune = kit.tune(34, [kit.part(.Flute, 40, "c3 . g2 .")])
+/// A virus shows where it will come.
+priv const SOON: kit.Tune = kit.tune(70, [kit.sliding_part(.Reed, 17, -2, "d#4 . d#4 .")])
+priv const COMES: kit.Tune = kit.tune(56, [
+    kit.sliding_part(.Reed, 26, -5, "a#3 e4 a3 - .")
+    kit.part(.Noise, 14, "c5 . c4 . .")
+])
+priv const KEPT_OUT: kit.Tune = kit.tune(46, [kit.part(.Square, 17, "e5 . b4 .")])
+priv const EATEN: kit.Tune = kit.tune(50, [
+    kit.sliding_part(.Square, 24, 4, "c4 e4 g4 c5 e5 -")
+    kit.part(.Noise, 20, "c5 c4 . . . .")
+])
+/// A size for the first time.
+priv const PARTY: kit.Tune = kit.tune(84, [
+    kit.part(.Square, 25, "c5 e5 g5 c6 . g5 c6 e6 - - .")
+    kit.part(.Flute, 46, "c3 - g3 - c4 - g3 c4 - - .")
+    kit.part(.Noise, 12, ". . . c6 . . . c7 c7 c7 .")
+])
+priv const END: kit.Tune = kit.tune(120, [
+    kit.sliding_part(.Square, 34, -3, "g4 - e4 - d4 - c4 - - - -")
+    kit.part(.Flute, 48, "c3 . . . g2 . . . c2 - -")
+])
+
+/// A slow, quiet waltz, so that there's time to think.
+priv const MUSIC: kit.Tune = kit.tune(170, [
+    kit.part(.Reed, 9, """
+        e4 - g4 c5 - g4 | d4 - g4 b4 - - | c4 - e4 a4 - e4 | b3 - e4 g4 - - |
+        a3 - c4 f4 - c4 | g3 - c4 e4 - - | a3 - d4 f#4 - a4 | g4 - - . . . |
+        e4 - g4 c5 - e5 | d5 - b4 g4 - - | c5 - a4 e4 - a4 | g4 - e4 b3 - - |
+        f4 - a4 c5 - a4 | e4 - g4 c5 - - | d4 - f4 b4 - g4 | c5 - - . . . |
+        """)
+    kit.part(.Flute, 33, """
+        c3 . . g3 . . | g2 . . d3 . . | a2 . . e3 . . | e2 . . b2 . . |
+        f2 . . c3 . . | c3 . . g2 . . | d3 . . d2 . . | g2 . . d3 . g2 |
+        c3 . . g3 . . | g2 . . d3 . . | a2 . . e3 . . | e2 . . b2 . . |
+        f2 . . c3 . . | c3 . . a2 . . | g2 . . g2 . . | c3 . . c2 . . |
+        """)
+])

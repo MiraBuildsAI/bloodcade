@@ -1,0 +1,156 @@
+/// Mitosis as the kit and the page use it: drawing, hints, sounds and replays.
+namespace mitosis
+
+priv const VIEW: kit.View = kit.View { best: 1234, is_calm: false }
+
+/// Lets the robot play for a while. Then all buttons go down in turn until nothing can move.
+priv fn play_robot(seed: u32, steps: u64) -> kit.Round<Game> {
+    let round: kit.Round<Game> = kit.start_round(seed)
+    let random = std.rand.seeded(0)
+    for _ in 0..steps { round.step_robot(mut random) }
+    for step in 0..60_000 {
+        if round.stage().is_over() { break }
+        round.step(if step % 6 < 3 { SIDES[step / 6 % 4] } else { 0 })
+    }
+    assert round.stage().is_over()
+    round
+}
+
+test "the same seed and input give the same game, and other seeds another one" {
+    let first = play_robot(5, 3000)
+    let second = play_robot(5, 3000)
+    assert first.hash() == second.hash()
+    assert first.hash() != play_robot(6, 3000).hash()
+}
+
+test "drawing never changes the game, and draws the same each time" {
+    let round: kit.Round<Game> = kit.start_round(9)
+    let random = std.rand.seeded(0)
+    let screen = kit.Screen.new()
+    let other = kit.Screen.new()
+    other.clear(kit.GOLD)
+    for step in 0..30_000 {
+        if round.stage().is_over() { break }
+        if step < 6000 { round.step_robot(mut random) } else { round.step(if step % 6 < 3 { SIDES[step / 6 % 4] } else { 0 }) }
+        if step % 7 != 0 { continue }
+        let before = round.hash()
+        round.draw(VIEW, mut screen)
+        assert round.hash() == before
+        round.draw(VIEW, mut other)
+        assert screen.hash() == other.hash()
+        round.draw(kit.View { best: 0, is_calm: true }, mut other)
+        assert round.hash() == before
+    }
+    assert round.stage().is_over() && round.game().biggest() > 7
+}
+
+test "every size can be drawn at every moment, also ones that nobody will ever see" {
+    let screen = kit.Screen.new()
+    let stage = kit.Stage.new(1)
+    for size in 1u8..20 { for direction in SIDES {
+        let game = new_game(1)
+        game.board = [size; 16]
+        game.biggest = size
+        game.next_virus = if size >= FIRST_VIRUS_SIZE { .Some(5) } else { .None }
+        push(mut game, direction, mut stage)
+        assert game.biggest == size + 1
+        for time in 0..PARTY_STEPS + 20 {
+            game.time = time
+            game.party_time = time
+            game.age = time * 3
+            draw_game(game, stage, VIEW, mut screen)
+        }
+    } }
+}
+
+/// The font draws a full box for a letter that it doesn't have.
+priv fn is_in_font(text: str, mut screen: kit.Screen) -> bool {
+    for i in 0..text.len() {
+        screen.clear(kit.INK)
+        screen.text(text[i..i + 1], 0, 0, kit.GOLD)
+        let count: u32 = 0
+        for y in 0i32..7 { for x in 0i32..5 { if screen.color_at(x, y) == kit.GOLD { count += 1 } } }
+        if count == 35 { return false }
+    }
+    true
+}
+
+test "hints come one after the other, fit below the board, and go once they're not needed" {
+    let screen = kit.Screen.new()
+    let game = new_game(1)
+    // What to do, until two pairs have joined.
+    let .Some(start) = hint_of(game) else { fail NotFound {} }
+    game.biggest = 3
+    assert hint_of(game).is_none()
+    // A virus shows itself for the first time.
+    game.biggest = 6
+    game.next_virus = .Some(0)
+    let .Some(coming) = hint_of(game) else { fail NotFound {} }
+    // It's there, and stays until the first one is eaten.
+    game.next_virus = .None
+    game.came = 1
+    game.board = [EMPTY; 16]
+    game.board[0] = VIRUS
+    let .Some(there) = hint_of(game) else { fail NotFound {} }
+    game.eaten = 1
+    assert hint_of(game).is_none()
+    game.next_virus = .Some(1)
+    assert hint_of(game).is_none()
+    assert start != coming && coming != there
+    for (first, second) in [start, coming, there] {
+        for text in [first.clone(), second.clone(), "NO MOVE LEFT.", "YOUR FIRST 131072!"] {
+            assert kit.text_width(text) <= kit.WIDTH - 6 && is_in_font(text, mut screen)
+        }
+    }
+}
+
+test "the replay of a game gives its score" {
+    for i in 0..10 {
+        let round = play_robot(i.to_u32(), 300 + i * 900)
+        let .Some(replay) = round.to_replay() else { fail NotFound {} }
+        assert kit.check_replay<Game>(kit.read_replay(replay.to_str())?)? == round.stage().score
+        assert round.stage().score > 0
+    }
+}
+
+/// When this fails, old replays no longer work. If that is meant, raise `About.version` and put the
+/// new text and numbers here.
+test "a replay from the first version still gives the same game" {
+    let text = "bloodcade.mitosis.1.00000065.3047.CKqCKqCKqCKrCLrCLrCLoCIrCLrCLrCLrCLrCLoCIrCLrCLoCIqCKrCLoCIoCIoCIqCKrCLoCIrCLoCIrCLrCLrCLoCIrCLoCIoCIrCLoCIrCLoCIpCJoCIoCIqCKoCIoCIoCIoCIoCIrCLoCIrCLqCKoCIqCKoCIoCIqCKoCIqCKoCIqCKoCIqCKrCLoCIrCLoCIoCIoCIqCKrCLoCIoCIqCKoCIrCLqCKoCIoCIrCLoCIrCLoCIrCLrCLpCJoCIrCLoCIrCLoCIpCJoCIrCLoCIoCIrCLoCIoCIqCKrCLpCJpCJoCIoCIpCJpCJpCJoCIpCJrCLoCIrCLrCLrCLoCIoCIrCLoCIoCIoCIrCLrCLrCLoCIqCKrCLoCIrCLoCIoCIqCKoCIqCKqCKqCKqCKqCKqCKoCIoCIoCIqCKrCLqCKqCKrCLqCKqCKpCJpCJrCLoCIqCKrCLoCIrCLoCIoCIrCLoCIrCLrCLrCLrCLrCLrCLrCLoCIoCIoCIoCIoCIoCIpCJoCIpCJoCIpCJoCIrCLpCJrCLpCJoCIrCLoCIoCIqCKrCLrCLoCIrCLoCIqCKoCIqCKrCLqCKrCLoCIoCIrCLoCIrCLoCIoCIoCIrCLoCIqCKqCKrCLrCLqCKoCIoCIoCIqCKqCKoCIoCIrCLoCIoCIoCIrCLrCLoCIoCIoCIoCIoCIqCKoCIqCKqCKoCIrCLqCKqCKoCIqCKpCJqCKqCKoCIoCIoCIqCKqCKoCIqCKoCIqCKoCIqCKqCKqCKoCIoCIoCYaaZZbbYYaaZZbbYYaaZZbbYYaaZZbbYYaaZZbbYYaaZZbbYYaaZZbbYYaaZZbbYYaaZZbbYYaaZZbbYYaaZZbbYYaaZZbbYYaaZZbbYYaaZZbbYYaaZZbbYYaaZZbbYYaaZZbbYYaaZZbbYYaaZ.LL2bgq"
+    let replay = kit.read_replay(text)?
+    let round: kit.Round<Game> = kit.start_round(replay.seed)
+    let reader = kit.ReplayReader.new()
+    for _ in 0..replay.steps { round.step(reader.take_step(replay)) }
+    assert round.stage().is_over()
+    assert round.stage().score == 2804 && round.game().biggest() == 9
+    assert round.hash() == 14_798_144_115_937_416_004
+}
+
+test "the picture for the menu moves, and can be drawn at any time" {
+    let screen = kit.Screen.new()
+    draw_cover(0, mut screen)
+    let first = screen.hash()
+    draw_cover(COVER_PACE + 3, mut screen)
+    assert screen.hash() != first
+    for i in 0..700 { draw_cover(i.to_u32() * 7, mut screen) }
+    draw_cover(std.u32.MAX, mut screen)
+    draw_cover(0, mut screen)
+    assert screen.hash() == first
+}
+
+test "every sound can be heard, is short, and never too loud" {
+    let sounds = game_sounds()
+    assert sounds.len() == (SOUND_END + 1).to_u64()
+    let music = kit.game_music<Game>()
+    sounds.push(music)
+    for i in 0..sounds.len() {
+        let tune: view kit.Tune = sounds[i]
+        let samples: Vec<f32> = Vec.filled(tune.sample_count(false), 0.0)
+        let player = kit.TunePlayer.new()
+        player.fill(tune, mut samples)
+        let loudest: f32 = 0.0
+        for sample in samples { loudest = std.num.max(loudest, sample.abs()) }
+        assert loudest > 0.02 && loudest <= 1.0
+        assert i + 1 == sounds.len() || samples.len() < (kit.SAMPLE_RATE * 2).to_u64()
+    }
+}
