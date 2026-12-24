@@ -14,7 +14,7 @@ Small classic games that happen inside a body, written in [Blood](https://github
 | <img src="docs/images/scan.gif" width="240" alt="White cells eat viruses hidden in a piece of tissue, and the cells around them open in waves"> | <img src="docs/images/swarm.gif" width="240" alt="A drop of blood throws antibodies up at rows of germs, and some of the germs divide"> |
 | Hidden mines. Find the viruses by their numbers and send white cells to eat them. The numbers go down, and what reaches 0 opens in a chain. You never have to guess. | Rows of germs come closer. Dodge what they drop, hide behind the rafts, and hit a germ that swells before it's two. |
 
-The whole page is one file of 147 KB. It needs no server, loads nothing from anywhere, and works offline. Your best scores stay in your browser.
+The whole page is one file of 144 KB. It needs no server, loads nothing from anywhere, and works offline. Your best scores stay in your browser.
 
 <p align="center">
   <img src="docs/images/menu.png" width="560" alt="The menu with the five games and a button to watch a replay">

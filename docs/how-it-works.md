@@ -62,12 +62,12 @@ Every push to `main` and every pull request runs the tests on GitHub. Only a tag
 
     tools/measure.sh    # needs node
 
-Measured on 23 December 2026 on an Intel Core i9-14900K that was busy with other work, with node 24 and a fresh checkout:
+Measured on 23 December 2026 on an Intel Core i9-14900K that was busy with other work, with node 24 and a fresh checkout. The sizes are from 24 December, with Blood 0.0.22:
 
 | | Plain | gzip | Brotli |
 |---|---|---|---|
-| The whole page | 147.3 KB | 98.5 KB | 95.8 KB |
-| Only the Blood module | 231.6 KB | 90.1 KB | 74.5 KB |
+| The whole page | 143.6 KB | 96.6 KB | 93.0 KB |
+| Only the Blood module | 233.3 KB | 86.7 KB | 72.6 KB |
 
 The module is packed inside the page, which is why the page is smaller.
 
