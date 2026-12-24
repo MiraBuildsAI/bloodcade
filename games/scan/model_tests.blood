@@ -54,8 +54,9 @@ priv fn Model.clear_board(mut model: Model) {
         model.looks.push([.Hidden, .Hidden, .Hidden, .Hidden, .Hidden, .Hidden, .Hidden, .Hidden])
         model.has_virus.push([false, false, false, false, false, false, false, false])
     }
-    // Board 1 has 7 viruses, and each one after it has one more.
-    model.white_cells = model.board + 6 + 2
+    // Two boards have 10 viruses, two have 11, and each one after them has one more.
+    let viruses = if model.board <= 2 { 10 } else if model.board <= 4 { 11 } else { model.board + 7 }
+    model.white_cells = viruses + 2
     model.waves = 0
 }
 

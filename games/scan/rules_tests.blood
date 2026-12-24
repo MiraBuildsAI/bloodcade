@@ -145,6 +145,44 @@ test "the first cell opens an area, whether by a tap or a long press, and never 
     }
 }
 
+test "the first cell never opens more than twelve cells, wherever it is" (seed: u64) {
+    for cell in 0..CELL_COUNT {
+        for board in 0u32..BOARD_COUNT {
+            let game = new_game(seed.to_u32() * 64 + cell.to_u32())
+            let stage = kit.Stage.new(1)
+            game.board = board
+            tap(mut game, mut stage, cell, false)
+            // Four are what a corner needs: itself and the three beside it.
+            assert game.open.popcount() >= 4 && game.open.popcount() <= 12
+        }
+    }
+}
+
+test "on the first three boards one number at a time is enough" (seed: u64) {
+    let pairs: u32 = 0
+    for cell in 0..CELL_COUNT {
+        for board in 0u32..5 {
+            let game = new_game(seed.to_u32() * 64 + cell.to_u32())
+            let stage = kit.Stage.new(1)
+            game.board = board
+            game.white_cells = virus_count(board)
+            tap(mut game, mut stage, cell, false)
+            while game.phase is .Playing {
+                let sure = find_sure(game.open, game.eaten, game.viruses, false)
+                if sure.healthy | sure.infected == 0 {
+                    assert board >= 3
+                    pairs += 1
+                    break
+                }
+                let next = if sure.infected != 0 { sure.infected } else { sure.healthy }
+                tap(mut game, mut stage, next.trailing_zeros(), sure.infected != 0)
+            }
+        }
+    }
+    // The next two boards often need more.
+    assert pairs > 20
+}
+
 test "neighbors stop at the edge of the board" {
     assert around(only(0)) == only(1) | only(8) | only(9)
     assert around(only(7)) == only(6) | only(14) | only(15)

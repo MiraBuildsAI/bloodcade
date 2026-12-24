@@ -124,11 +124,12 @@ priv fn count_stuck(viruses: u64, first: u64) -> u32 fails { std.NotFound } {
     }
 }
 
+// Eight seeds together start each board in each of the 64 cells, three times.
 test "every board can be solved without a guess, and says so in numbers alone" (seed: u64) {
-    for i in 0u64..20 {
+    for i in 0u64..24 {
         for board in 0u32..BOARD_COUNT {
-            let first = (seed * 23 + i * 7 + board.to_u64() * 5) % 64
-            let viruses = lay_board((seed * 20 + i).to_u32(), board, first)
+            let first = (seed + i * 8) % 64
+            let viruses = lay_board((seed * 24 + i).to_u32(), board, first)
             assert count_stuck(viruses, first)? == 0
         }
     }
@@ -144,7 +145,6 @@ test "the solver sees when a board can't be solved" {
 }
 
 test "a board has its viruses, none near the first cell, and the same ones each time" (seed: u64) {
-    let fewer: u32 = 0
     for i in 0u32..100 {
         for board in 0u32..BOARD_COUNT {
             let first = (i.to_u64() * 11 + board.to_u64()) % 64
@@ -154,13 +154,24 @@ test "a board has its viruses, none near the first cell, and the same ones each 
                 assert viruses >> (place.y * 8 + place.x).to_u64() & 1 == 0
             }
             assert viruses >> first & 1 == 0
-            let count = viruses.popcount().to_u32()
-            assert count <= virus_count(board)
-            if count < virus_count(board) { fewer += 1 }
+            assert viruses.popcount().to_u32() == virus_count(board)
         }
     }
-    // One board in some thousands has a virus less, because it couldn't be solved with all of them.
-    assert fewer <= 1
+}
+
+test "a board that nothing else could save loses viruses until it can be solved" (seed: u64) {
+    let random = std.rand.seeded(seed)
+    let taken: u64 = 0
+    for i in 0u64..40 {
+        let first = (seed + i * 8) % 64
+        let viruses: u64 = 0
+        for _ in 0..16 { viruses |= pick(~(only(first) | around(only(first)) | viruses), mut random) }
+        let left = take_away(viruses, first, true, mut random)
+        assert left & ~viruses == 0
+        assert count_stuck(left, first)? == 0
+        taken += viruses.popcount() - left.popcount()
+    }
+    assert taken > 0
 }
 
 test "boards of different seeds and numbers differ" {

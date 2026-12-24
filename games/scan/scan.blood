@@ -9,7 +9,7 @@ impl kit.Game for Game {
             title: "Scan"
             summary: "Find the hidden viruses and let white cells eat them."
             help: "Tap to open a cell. Its number says how many viruses touch it. Hold a cell where you're sure of a virus, and a white cell eats it. The numbers around it go down, and at 0 everything around opens. Long chains are worth more."
-            version: 1
+            version: 2
             buttons: kit.GAME_BUTTONS
             has_taps: true
             keys: "Click opens, right click eats. Or arrows, Space and C"

@@ -3,24 +3,31 @@
 /// A set of cells is one number with a bit for each of the 64: the lowest bit is the top left cell,
 /// and row by row it goes on to the right.
 ///
-/// `lay_board` hides the viruses by chance and then plays the board itself, knowing only what a player
-/// sees. When it gets stuck, it moves one of the viruses it couldn't find and starts over. After
-/// `MOST_MOVES` it takes one away each time instead, so it always ends. Only one board in some thousands
-/// gets that far.
+/// `lay_board` hides the viruses by chance and then looks at two things. First, how much the player's
+/// first cell opens: when it's too much, a virus from further away moves into that area. Then it plays
+/// the board itself, knowing only what a player sees. When it gets stuck, it moves one of the viruses it
+/// couldn't find. Both go on until the board is right.
 namespace scan
 
 /// How many cells a board is wide and high.
 pub const SIDE: u64 = 8
 pub const CELL_COUNT: u64 = 64
 
-/// How many viruses the boards of a game have, one after the other.
-priv const VIRUS_COUNTS: [u32; 10] = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+/// How many viruses the boards of a game have, one after the other. The fourth has no more than the
+/// third, because it's the first one that takes two numbers at a time.
+priv const VIRUS_COUNTS: [u32; 10] = [10, 10, 11, 11, 12, 13, 14, 15, 16, 17]
+/// The first cell opens itself, all cells around it, and no more than this many in all. The rest is for
+/// the player to work out.
+pub const MOST_FIRST_CELLS: u64 = 12
 /// Whoever solves this many boards has won.
 pub const BOARD_COUNT: u32 = 10
 /// On this many boards it's enough to look at one number at a time.
 pub const EASY_BOARDS: u32 = 3
-/// How many viruses `lay_board` moves at most before it takes some away.
-priv const MOST_MOVES: u32 = 64
+/// How many viruses `lay_board` moves before it starts over with new places for all of them, and how
+/// many in all. A board of the hardest kind takes about 110. So not one in many millions gets to the end
+/// of this, and then `take_away` finishes it.
+priv const MOVES_PER_START: u32 = 60
+priv const MOST_MOVES: u32 = 4200
 
 priv const WITHOUT_FIRST_COLUMN: u64 = 0xfefe_fefe_fefe_fefe
 priv const WITHOUT_LAST_COLUMN: u64 = 0x7f7f_7f7f_7f7f_7f7f
@@ -40,23 +47,51 @@ priv fn around(cells: u64) -> u64 {
 pub fn virus_count(board: u32) -> u32 requires board < 10 { VIRUS_COUNTS[board.to_u64()] }
 
 /// Hides the viruses of a board. None is in the first cell or around it, so the first tap always opens
-/// an area. The same seed, board and first cell always give the same viruses.
+/// an area, but never a big one. The same seed, board and first cell always give the same viruses.
 pub fn lay_board(seed: u32, board: u32, first: u64) -> u64 {
     let random = std.rand.seeded(seed.to_u64() << 32 | board.to_u64() << 8 | first)
     let allowed = ~(only(first) | around(only(first)))
+    let uses_pairs = board >= EASY_BOARDS
     let viruses: u64 = 0
-    for _ in 0..virus_count(board) { viruses |= pick(allowed & ~viruses, mut random) }
-    let moves: u32 = 0
-    loop {
-        let (left, open) = unfound(viruses, first, board >= EASY_BOARDS)
-        if left == 0 { return viruses }
-        // Best is one that the player can see a number of.
-        let near = left & around(open)
-        let moving = pick(if near != 0 { near } else { left }, mut random)
-        if moves < MOST_MOVES { viruses |= pick(allowed & ~viruses, mut random) }
+    for moves in 0..MOST_MOVES {
+        if moves % MOVES_PER_START == 0 {
+            viruses = 0
+            for _ in 0..virus_count(board) { viruses |= pick(allowed & ~viruses, mut random) }
+        }
+        let area = spread(only(first), viruses, 0)
+        let (from, to) = (viruses, allowed & ~viruses)
+        if area.popcount() > MOST_FIRST_CELLS {
+            // One that doesn't close the area off yet goes into it.
+            let far = viruses & ~around(area)
+            if far != 0 { from = far }
+            to = area & allowed
+        } else {
+            let (left, open) = unfound(viruses, area, uses_pairs)
+            if left == 0 { return viruses }
+            from = nearest(left, open)
+        }
+        let moving = pick(from, mut random)
+        viruses |= pick(to, mut random)
         viruses &= ~moving
-        moves += 1
     }
+    take_away(viruses, first, uses_pairs, mut random)
+}
+
+/// Takes viruses away until the board can be solved, and gives those that are left. That always ends,
+/// but it can leave a big first area.
+priv fn take_away(viruses: u64, first: u64, uses_pairs: bool, mut random: std.rand.Rng) -> u64 {
+    let rest = viruses
+    loop {
+        let (left, open) = unfound(rest, spread(only(first), rest, 0), uses_pairs)
+        if left == 0 { return rest }
+        rest &= ~pick(nearest(left, open), mut random)
+    }
+}
+
+/// Those that the player can see a number of. They matter most. If there are none, all of them.
+priv fn nearest(viruses: u64, open: u64) -> u64 {
+    let near = viruses & around(open)
+    if near != 0 { near } else { viruses }
 }
 
 /// One cell of the set, each equally likely.
@@ -66,10 +101,10 @@ priv fn pick(cells: u64, mut random: std.rand.Rng) -> u64 {
     left & (~left).wrapping_add(1)
 }
 
-/// The viruses that a player can't find by thinking who starts at `first`, or none when the board can
-/// be solved. The second answer is what is open by then.
-priv fn unfound(viruses: u64, first: u64, uses_pairs: bool) -> (u64, u64) {
-    let open = spread(only(first), viruses, 0)
+/// The viruses that a player can't find by thinking who starts with this area open, or none when the
+/// board can be solved. The second answer is what is open by then.
+priv fn unfound(viruses: u64, area: u64, uses_pairs: bool) -> (u64, u64) {
+    let open = area
     let hidden = viruses
     loop {
         // Either end is enough: all viruses found, or all other cells open.

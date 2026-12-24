@@ -59,8 +59,8 @@ test "the replay of a game gives its score, with the keys and with a finger" {
 
 /// When this fails, old replays no longer work. If that is meant, raise `About.version` and put the
 /// new text and numbers here.
-test "a replay from the first version still gives the same game" {
-    let text = "bloodcade.scan.1.00000065.1524.H4z7CnDpuenDpgfnDpozBnDpuvDnDpvsFnD58sFy3BKKKKKKKKKIIIIsBMLLLLIItBNLLLLLLLLJJJJ9CNLLIIIItBNJJtCNKKKKIIIIIINNKKKKKKKKdN_4B404EnD5rnCnD5z7CnDpxzBnDpgfnDpv7CnDp3vDnFwEnDgJvDwNnDgSnDwW_CgbnDwfnDgoUnDwsUnDgxUnDw1UvDg6UnDw-UnDgjVnDwnVnDgwoBnDw0oBnDg5oBnDw9oBnDgipBnDwmpBnDgrpBnDwvpB_Cg48BnDw88BnDgh9BnDwl9BnDgq9BnDwu9BnDgz9BnDw39BnDggxCnDwkxCnDgpxCnDwtxCnDgyxCnDw2xCnDg7xCnDw_xCnDgolDnDwslDnDgxlDnDw1lDnDg6lDnDw-lDnDgjmDnDwnmDnDgw5DvDw05DnDg55DnDw95DnDgi6DnDwm6DnDgr6DnDwv6DnDg4tEnDw8tEnDghuEnDwluEnDgquEnDwuuEnDgzuEnDw3uEnDggiFnDwkiFnDgpiFnDwtiFnDgyiF.gD7Nfr"
+test "a replay from version 2 still gives the same game" {
+    let text = "bloodcade.scan.2.00000065.1171.H4z7CnD5inCnDpgfnD50nCnD5q7CnD587CnD5kfnD5yvDnDp2yBx3BJJJJJJJ8CMLLLL9BNKKIIIIIIdNLLLLLLIIdNLLJJ9BNLLtCNKKKKKKIIIINNKKKK9BNLLLLLLLLLLLLJJJJJJJJJJNNKKKKKKKKJJNN_4B404EnD51kEnD5rnCnDpv7CnDp47CnDp3vDnDpgwDnDp2jEnD56jEnD5jkEnDpvsFnYpuevB4kfvBo_yBvB41zBvBownCvB5q7CvBoh8CvB47vDvBo2jEvB4skEvBpn4EvB494EvBo4sFvB4yevBopfvB5jzBvBo-mCvB40nCvBov7CvB4l8CvBpgwDvB46jEvBoxkEvB4r4EvBomsFvB58sFvBo3evB4tfvBoozBvB4inCvBp5nCvB4z7CvBouvDvB4kwDvBo_jEvB51kEvBow4EvB4qsFvBohtFvB47evBp2yBvB4szBvBonnCvB49nCvBo47CvB5yvDvBopwDvB4jkEvBo-3EvB404EvBpvsFvB4ltFvBogfvB46yBvBoxzB.TTuoAZ"
     let replay = kit.read_replay(text)?
     let round: kit.Round<Game> = kit.start_round(replay.seed)
     let reader = kit.ReplayReader.new()
@@ -69,8 +69,8 @@ test "a replay from the first version still gives the same game" {
         round.step(held, 0, reader.tap())
     }
     assert round.stage().is_over()
-    assert round.stage().score == 585 && count_taps(replay) == 82
-    assert round.hash() == 17_643_177_983_036_834_027
+    assert round.stage().score == 1296 && count_taps(replay) == 75
+    assert round.hash() == 16_597_323_361_879_326_775
 }
 
 priv fn count_taps(replay: kit.Replay) -> u32 {
