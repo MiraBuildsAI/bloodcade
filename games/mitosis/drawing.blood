@@ -58,6 +58,7 @@ priv fn draw_game(game: Game, stage: kit.Stage, view: kit.View, mut screen: kit.
 // ---- The board ----
 
 priv fn Game.draw_board(game: Game, is_calm: bool, mut screen: kit.Screen) {
+    screen.rect(kit.INK, BOARD_X, BOARD_Y, SIDE.to_i32() * PITCH, SIDE.to_i32() * PITCH)
     for place in 0..PLACE_COUNT {
         let (x, y) = middle_of(place)
         draw_hollow(x, y, mut screen)
@@ -65,14 +66,16 @@ priv fn Game.draw_board(game: Game, is_calm: bool, mut screen: kit.Screen) {
     if game.time < SLIDE_STEPS { game.draw_sliding(mut screen) } else { game.draw_still(is_calm, mut screen) }
 }
 
-/// The dent in which a cell lies.
+/// The edge of the dent in which a cell lies, 32 pixels wide with round corners.
 priv fn draw_hollow(x: i32, y: i32, mut screen: kit.Screen) {
-    screen.rect(kit.DUSK, x - 14, y - 16, 28, 32)
-    screen.rect(kit.DUSK, x - 16, y - 14, 32, 28)
-    screen.rect(kit.DUSK, x - 15, y - 15, 30, 30)
-    screen.rect(kit.INK, x - 13, y - 15, 26, 30)
-    screen.rect(kit.INK, x - 15, y - 13, 30, 26)
-    screen.rect(kit.INK, x - 14, y - 14, 28, 28)
+    for side in [-16i32, 15] {
+        screen.rect(kit.DUSK, x - 14, y + side, 28, 1)
+        screen.rect(kit.DUSK, x + side, y - 14, 1, 28)
+    }
+    for left in [-15i32, 13] { for top in [-15i32, 13] {
+        screen.rect(kit.DUSK, x + left, y + top, 2, 2)
+        screen.dot(kit.INK, x + (if left < 0 { -14 } else { 13 }), y + (if top < 0 { -14 } else { 13 }))
+    } }
 }
 
 /// Everything on its way from where it was before the move.
