@@ -68,12 +68,15 @@ test "a replay from the first version still gives the same game" {
     assert round.hash() == 7_345_766_585_968_046_090
 }
 
-test "a replay with a finger that drags isn't one of Clot" {
-    let round: kit.Round<Game> = kit.start_round(1)
-    round.step(0, 5)
-    for _ in 0..20_000 { if !round.stage().is_over() { round.step(0) } }
-    let .Some(replay) = round.to_replay() else { fail NotFound {} }
-    assert (try kit.check_replay<Game>(replay)).err() is .Some(.Damaged)
+test "a replay with a finger that drags isn't one of Clot, the second player's neither" {
+    let drags: [(i8, i8); 2] = [(5, 0), (0, 5)]
+    for (drag, second_drag) in drags {
+        let round: kit.Round<Game> = kit.start_round(1)
+        round.step(0, drag, .None, second_drag)
+        for _ in 0..20_000 { if !round.stage().is_over() { round.step(0) } }
+        let .Some(replay) = round.to_replay() else { fail NotFound {} }
+        assert (try kit.check_replay<Game>(replay)).err() is .Some(.Damaged)
+    }
 }
 
 test "the picture for the menu moves, and can be drawn at any time" {

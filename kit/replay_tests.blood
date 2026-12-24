@@ -1,11 +1,12 @@
 namespace kit
 
-/// What a step got: the buttons, how far a finger dragged, and where it tapped.
+/// What a step got: the buttons, how far a finger dragged, where it tapped, and how far the second
+/// player's dragged.
 @derive(Copy)
-priv struct Noted { held: u8, drag: i8, tap: Option<Tap> }
+priv struct Noted { held: u8, drag: i8, tap: Option<Tap>, second_drag: i8 }
 
-/// Records random button play with a finger that drags or taps now and then, and gives the replay
-/// with the input of every step.
+/// Records random button play with fingers that drag or tap now and then, and gives the replay with the
+/// input of every step.
 priv fn record(seed: u64, steps: u64) -> (Replay, Vec<Noted>) {
     let random = std.rand.seeded(seed)
     let buttons = Buttons.new()
@@ -19,8 +20,9 @@ priv fn record(seed: u64, steps: u64) -> (Replay, Vec<Noted>) {
         let tap: Option<Tap> = if random.below(chance) > 0 { .None } else {
             .Some(Tap { x: random.below(144).to_i32(), y: random.below(192).to_i32(), is_long: random.below(2) == 0 })
         }
-        recorder.add_step(now, drag.to_i8(), tap)
-        held.push(Noted { held: now, drag: drag.to_i8(), tap })
+        let second_drag = if tap.is_some() || random.below(chance) > 0 { 0 } else { random.below(127).to_i32() - MAX_DRAG }
+        recorder.add_step(now, drag.to_i8(), tap, second_drag.to_i8())
+        held.push(Noted { held: now, drag: drag.to_i8(), tap, second_drag: second_drag.to_i8() })
     }
     let replay = recorder.to_replay("vein", 7, random.next().to_u32())
     match move replay {
@@ -51,6 +53,7 @@ test "a replay read back presses the same buttons in the same steps" (seed: u64)
         for step in 0..held.len() {
             assert reader.take_step(again) == held[step].held
             assert reader.drag() == held[step].drag && reader.tap() == held[step].tap
+            assert reader.second_drag() == held[step].second_drag
         }
     }
 }
@@ -92,6 +95,20 @@ test "a tap is in the text too" {
     assert replay.to_str() == sign("bloodcade.vein.1.0000002a.4.HAKGCHZX5_3G.")
 }
 
+test "the second player's finger is in the text only when it drags" {
+    let recorder = Recorder.new()
+    recorder.add_step(0, 0, .None, -1)
+    recorder.add_step(LEFT, 1, .None, 1)
+    recorder.add_step(LEFT)
+    recorder.add_step(LEFT, 0, .None, 63)
+    recorder.add_step(0, -1, .None, -63)
+    let .Some(replay) = recorder.to_replay("vein", 1, 42) else { fail NotFound {} }
+    // 7 and 10 is one to the left at once. 10 is left after 1 step, 6 and 2 is one to the right, then 7
+    // and 18 the same for the second player. 23 and 1010 is 63 to the right for them after 2 steps. 10 is
+    // left up again after 1, then 6 and 1, and 7 and 1002.
+    assert replay.to_str() == sign("bloodcade.vein.1.0000002a.5.HKKGCHSXyfKGBHqf.")
+}
+
 test "spaces and line breaks in a replay don't matter" {
     let (replay, _) = record(5, 500)
     let text = replay.to_str()
@@ -125,7 +142,10 @@ test "a hostile replay with the right check letters is still refused" {
     // The last pixel, and one further.
     assert replay_error(sign("bloodcade.vein.1.0000002a.203.H4_3G.")).is_none()
     assert replay_error(sign("bloodcade.vein.1.0000002a.203.Hgg4G.")) == .Some(.Damaged)
-    let bad: [str; 28] = [
+    // The furthest the second player's finger can drag, and one further.
+    assert replay_error(sign("bloodcade.vein.1.0000002a.203.Hyf.")).is_none()
+    assert replay_error(sign("bloodcade.vein.1.0000002a.203.H6f.")) == .Some(.Damaged)
+    let bad: [str; 33] = [
         "bloodcade.vein.1.0000002a.0.."          // no steps
         "bloodcade.vein.1.0000002a.432001.."     // too many steps
         "bloodcade.vein.1.0000002a.99999999999.."
@@ -144,7 +164,12 @@ test "a hostile replay with the right check letters is still refused" {
         "bloodcade.vein.1.0000002a.203.AB."      // two presses in one step
         "bloodcade.vein.1.0000002a.203.AA."      // the same button twice in one step
         "bloodcade.vein.1.0000002a.203.H."       // a tap without its place
-        "bloodcade.vein.1.0000002a.203.HC."      // a kind of tap that doesn't exist
+        "bloodcade.vein.1.0000002a.203.HC."      // the second player's finger drags nowhere
+        "bloodcade.vein.1.0000002a.203.HL."      // a kind of tap that doesn't exist
+        "bloodcade.vein.1.0000002a.203.HP."      // and the last such kind
+        "bloodcade.vein.1.0000002a.203.HKHK."    // the second player's finger drags twice in one step
+        "bloodcade.vein.1.0000002a.203.HAHK."    // or beside a tap
+        "bloodcade.vein.1.0000002a.203.HKGB."    // or before the first player's
         "bloodcade.vein.1.0000002a.203.HgggH."   // a tap below the picture
         "bloodcade.vein.1.0000002a.203.HAHA."    // two taps in one step
         "bloodcade.vein.1.0000002a.203.HAGB."    // a drag after the tap of its step

@@ -44,6 +44,16 @@ test "a drag moves by whole pixels and forgets nothing" {
     assert drag.take_step() == -63 && drag.take_step() == -34 && drag.take_step() == 0
 }
 
+test "a drag that is forgotten goes on from where the finger is" {
+    let drag = Drag.new()
+    drag.start(10.0)
+    drag.move_to(50.0)
+    drag.forget()
+    assert drag.take_step() == 0
+    drag.move_to(60.0)
+    assert drag.take_step() == 13
+}
+
 test "a finger that lands somewhere else doesn't drag" {
     let drag = Drag.new()
     drag.start(10.0)

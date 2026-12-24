@@ -72,3 +72,9 @@ test "however wildly the buttons change, each step has one press at most and not
     for _ in 0..200 { let _ = buttons.take_step() }
     assert buttons.take_step() == 0 && !buttons.is_waiting()
 }
+
+test "the second player's buttons become left and right of their own" {
+    let input = Input { held: LEFT | SECOND_RIGHT | SECOND_LANDS, pressed: SECOND_RIGHT, drag: 5, second_drag: -7 }
+    assert input.second() == Input { held: RIGHT, pressed: RIGHT, drag: -7 }
+    assert (Input { held: SECOND_LEFT, pressed: LEFT, drag: 5 }).second() == Input { held: LEFT, pressed: 0 }
+}

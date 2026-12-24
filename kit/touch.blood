@@ -82,6 +82,9 @@ pub fn Drag.move_to(mut drag: Drag, x: f32) {
 
 pub fn Drag.finish(mut drag: Drag) { drag.is_down = false }
 
+/// Forgets how far it was dragged since the last step. A finger that is down stays down.
+pub fn Drag.forget(mut drag: Drag) { drag.way = 0.0 }
+
 /// How many whole pixels to move in this step. The rest waits for the next one.
 pub fn Drag.take_step(mut drag: Drag) -> i8 {
     let whole = std.num.clamp(drag.way.to_i32(), -MAX_DRAG, MAX_DRAG)

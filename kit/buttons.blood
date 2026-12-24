@@ -15,6 +15,14 @@ pub const EXTRA: u8 = 32
 /// Pauses. The page handles it, so a game never sees it.
 pub const PAUSE: u8 = 64
 
+// In a game for two, see `About.has_second`, these take the place of buttons that such a game doesn't
+// have.
+/// The second player's left and right.
+pub const SECOND_LEFT: u8 = UP
+pub const SECOND_RIGHT: u8 = DOWN
+/// The second player's finger lands on the picture.
+pub const SECOND_LANDS: u8 = EXTRA
+
 /// The lowest button of a gamepad, until the page knows what it means: the running game's
 /// `About.main`, or `FIRE` in a menu.
 pub const LOWEST: u8 = 128
@@ -41,6 +49,18 @@ pub struct Input {
     /// Where a finger or a mouse tapped the picture in this step. Only a game that asks for it in
     /// `About.has_taps` gets any, and never more than one in a step.
     pub tap: Option<Tap> = .None
+    /// How far the second player's finger dragged. Only a game that asks for it in `About.has_second`
+    /// gets any.
+    pub second_drag: i8 = 0
+}
+
+/// What the second player does, with their left and right in the usual places.
+pub fn Input.second(input: Input) -> Input {
+    Input { held: usual_ways(input.held), pressed: usual_ways(input.pressed), drag: input.second_drag }
+}
+
+priv fn usual_ways(buttons: u8) -> u8 {
+    (if buttons & SECOND_LEFT != 0 { LEFT } else { 0 }) | (if buttons & SECOND_RIGHT != 0 { RIGHT } else { 0 })
 }
 
 pub fn Input.is_held(input: Input, button: u8) -> bool { input.held & button != 0 }
@@ -58,12 +78,14 @@ pub enum Source {
     /// Swipes and taps on the picture.
     Finger
     Gamepad
+    /// The keys and the gamepad of the second player.
+    Second
 }
 
-priv const SOURCES: u64 = 5
+priv const SOURCES: u64 = 6
 
 priv fn place_of(source: Source) -> u64 {
-    match source { .Keyboard => 0, .Touch => 1, .Action => 2, .Finger => 3, .Gamepad => 4 }
+    match source { .Keyboard => 0, .Touch => 1, .Action => 2, .Finger => 3, .Gamepad => 4, .Second => 5 }
 }
 
 /// Collects what the player does between two steps, and hands it out one press at a time.
@@ -72,7 +94,7 @@ priv fn place_of(source: Source) -> u64 {
 /// step, so that neither is lost and their order is kept.
 @derive(Copy)
 pub struct Buttons {
-    priv down: [u8; 5]
+    priv down: [u8; 6]
     priv waiting: [u8; 32]
     priv first: u64
     priv count: u64
@@ -80,7 +102,7 @@ pub struct Buttons {
 }
 
 pub fn Buttons.new() -> Buttons {
-    Buttons { down: [0; 5], waiting: [0; 32], first: 0, count: 0, held: 0 }
+    Buttons { down: [0; 6], waiting: [0; 32], first: 0, count: 0, held: 0 }
 }
 
 /// Every button `source` holds now, as a set.
@@ -118,7 +140,7 @@ priv fn Buttons.newest(buttons: Buttons) -> u8 {
 
 /// Lets go of everything and forgets what was waiting.
 pub fn Buttons.release_all(mut buttons: Buttons) {
-    buttons.down = [0; 5]
+    buttons.down = [0; 6]
     buttons.count = 0
     buttons.held = 0
 }
