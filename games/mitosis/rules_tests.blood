@@ -297,7 +297,7 @@ test "no virus shows before a cell of 32, and the first one gives time" {
     assert game.next_virus.is_some()
 }
 
-test "there are never more than two viruses, or three from 2048 on" {
+test "there are never more than two viruses, or three once a cell is very big" {
     let limits: [(u8, u64); 2] = [(THIRD_VIRUS_SIZE - 1, 2), (THIRD_VIRUS_SIZE, 3)]
     for (biggest, most) in limits {
         let (game, stage) = game_with([EMPTY; 16])
@@ -383,5 +383,5 @@ test "the game ends when nothing can move or join, and not before" {
 }
 
 test "a number says how many cells are inside" {
-    assert cells_inside(1) == 1 && cells_inside(2) == 2 && cells_inside(3) == 4 && cells_inside(12) == 2048
+    assert cells_inside(1) == 1 && cells_inside(2) == 2 && cells_inside(3) == 4 && cells_inside(11) == 1024
 }

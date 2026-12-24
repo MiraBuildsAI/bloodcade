@@ -34,7 +34,7 @@ priv const WAIT: u32 = 16
 priv const LESS_WAIT: u32 = 2
 priv const LEAST_WAIT: u32 = 6
 priv const MORE_WAIT: u64 = 6
-/// There are never more than two at the same time, or three from this size on: 2048.
+/// There are never more than two at the same time, or three once a cell is as big as this.
 priv const MOST_VIRUSES: u32 = 2
 priv const THIRD_VIRUS_SIZE: u8 = 12
 priv const VIRUS_POINTS: u32 = 50

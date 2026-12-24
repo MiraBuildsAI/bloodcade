@@ -141,7 +141,7 @@ priv fn Model.go_on_with_viruses(mut model: Model) {
         if model.count(0) > 0 && model.can_go_on() { model.came += 1 } else { model.board[place] = 0 }
         return
     }
-    if model.largest < 32 || model.count(-1) >= (if model.largest >= 2048 { 3 } else { 2 }) { return }
+    if model.largest < 32 || model.count(-1) >= (if model.largest > 1024 { 3 } else { 2 }) { return }
     if model.wait > 0 { model.wait -= 1 }
     if model.wait > 0 || model.count(0) < 2 { return }
     let places = [i for i in 0i32..16 if model.board[i.to_u64()] == 0]
