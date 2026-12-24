@@ -23,6 +23,9 @@ pub struct About {
     /// Whether a finger on the picture drags something sideways instead of swiping. There is no
     /// round pad then.
     pub has_drag: bool = false
+    /// Whether a finger swipes only once until it lifts, however far it goes. In the other games a long
+    /// swipe counts again and again.
+    pub has_single_swipes: bool = false
     /// Whether a finger or a mouse taps places on the picture, see `Tap`. Then nothing is swiped, and
     /// there is no round pad. A keyboard and a gamepad can't tap, so the game has to give them a
     /// cursor: the directions move it, `FIRE` is a tap and `EXTRA` a long press.

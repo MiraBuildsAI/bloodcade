@@ -35,6 +35,9 @@ pub fn Swipe.move_to(mut swipe: Swipe, x: f32, y: f32) -> u8 {
     direction
 }
 
+/// Whether this finger has already swiped.
+pub fn Swipe.has_moved(swipe: Swipe) -> bool { swipe.has_moved }
+
 /// Lifts the finger. True when it was only a tap.
 pub fn Swipe.finish(mut swipe: Swipe) -> bool {
     let tapped = swipe.is_down && !swipe.has_moved

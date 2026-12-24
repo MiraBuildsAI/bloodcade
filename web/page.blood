@@ -381,9 +381,10 @@ pub fn Page.move_finger(mut page: Page, phase: u32, x: f32, y: f32, size: f32) {
         page.swipe.start(x, y)
         page.drag.start(x / size)
     }
+    let is_done = page.playing.has_single_swipes && page.swipe.has_moved()
     let direction = page.swipe.move_to(x, y)
     if page.playing.has_drag { page.drag.move_to(x / size) }
-    else if direction != 0 { page.buttons.tap(.Finger, direction) }
+    else if direction != 0 && !is_done { page.buttons.tap(.Finger, direction) }
     if phase <= FINGER_MOVES { return }
     page.drag.finish()
     let has_tapped = page.swipe.finish()
