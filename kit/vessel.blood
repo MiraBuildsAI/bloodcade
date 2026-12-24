@@ -24,9 +24,14 @@ pub fn Screen.flow(mut screen: Screen, age: u32, x: i32, y: i32, width: i32, hei
 /// The walls of a vessel on three sides, below the line with the scores.
 pub fn Screen.vessel(mut screen: Screen) {
     for i in 0i32..18 { screen.picture(WALL_TOP, i * 8, BAR_HEIGHT) }
-    for i in 0i32..21 {
-        screen.picture(WALL_SIDE, 0, VESSEL_TOP + i * 8)
-        screen.picture_flipped(WALL_SIDE, VESSEL_RIGHT, VESSEL_TOP + i * 8, .Sideways)
+    screen.walls(VESSEL_TOP)
+}
+
+/// Only the walls on the left and on the right, from `top` down.
+pub fn Screen.walls(mut screen: Screen, top: i32) {
+    for i in 0..(HEIGHT - top + 7) / 8 {
+        screen.picture(WALL_SIDE, 0, top + i * 8)
+        screen.picture_flipped(WALL_SIDE, VESSEL_RIGHT, top + i * 8, .Sideways)
     }
 }
 

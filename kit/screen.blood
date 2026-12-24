@@ -101,6 +101,20 @@ pub fn Screen.shape(mut screen: Screen, art: Picture, x: i32, y: i32, color: u8)
     screen.draw_picture(art, x, y, .None, color)
 }
 
+/// A picture around the middle `x`, `y`, as wide and high as you like. With a `color` it's only its shape.
+pub fn Screen.picture_scaled(mut screen: Screen, art: Picture, x: i32, y: i32, width: i32, height: i32, color: u8 = CLEAR) {
+    if width <= 0 || height <= 0 { return }
+    let (art_width, art_height) = (art.width.to_i32(), art.height.to_i32())
+    for row in 0..height {
+        let line = row * art_height / height * art_width
+        for column in 0..width {
+            let pixel = art.pixels[(line + column * art_width / width).to_u64()]
+            if pixel == CLEAR { continue }
+            screen.dot(if color == CLEAR { pixel } else { color }, x - width / 2 + column, y - height / 2 + row)
+        }
+    }
+}
+
 /// Draws the picture in its own colors, or all in `paint` when that isn't `CLEAR`.
 priv fn Screen.draw_picture(mut screen: Screen, art: Picture, x: i32, y: i32, flip: Flip, paint: u8) {
     let origin_x = screen.place_on(x, screen.shift_x, art.width.to_i32(), WIDTH)

@@ -142,13 +142,13 @@ priv fn Game.draw_still(game: Game, is_calm: bool, mut screen: kit.Screen) {
             draw_virus(middle_x, middle_y, if is_new && since < GROW_STEPS { 28 - since.to_i32() * 3 } else { 0 }, mut screen)
         } else if what != EMPTY {
             if place == game.newest && since < GROW_STEPS && game.direction != 0 {
-                draw_scaled(CELLS[art_of(what)], x, y, 6 + since.to_i32() * 3, 6 + since.to_i32() * 3, 0, mut screen)
+                screen.picture_scaled(CELLS[art_of(what)], x, y, 6 + since.to_i32() * 3, 6 + since.to_i32() * 3)
                 continue
             }
             let is_wobbling = joined[place] && since < WOBBLE_STEPS && !is_calm
             let wobble = if is_wobbling { WOBBLE[since.to_u64()] } else { 0 }
             if joined[place] && since < 2 {
-                draw_scaled(CELLS[art_of(what)], x, y, CELL_SIZE + wobble, CELL_SIZE - wobble, kit.BONE, mut screen)
+                screen.picture_scaled(CELLS[art_of(what)], x, y, CELL_SIZE + wobble, CELL_SIZE - wobble, kit.BONE)
                 continue
             }
             draw_cell(what, x, y, if is_across { wobble } else { 0 - wobble }, mut screen)
@@ -170,13 +170,13 @@ priv fn Game.draw_still(game: Game, is_calm: bool, mut screen: kit.Screen) {
 priv fn Game.draw_shadow(game: Game, place: u64, mut screen: kit.Screen) {
     let (x, y) = middle_of(place)
     let size: i32 = if game.age / 12 % 2 == 0 { 24 } else { 28 }
-    draw_scaled(VIRUS_ART, x, y, size, size, kit.MAROON, mut screen)
+    screen.picture_scaled(VIRUS_ART, x, y, size, size, kit.MAROON)
     screen.text("!", x - 1, y - 3, kit.GOLD)
 }
 
 /// A virus, `less` pixels smaller than a whole one.
 priv fn draw_virus(x: i32, y: i32, less: i32, mut screen: kit.Screen) {
-    if less == 0 { screen.picture(VIRUS_ART, x - 14, y - 14) } else { draw_scaled(VIRUS_ART, x, y, 28 - less, 28 - less, 0, mut screen) }
+    if less == 0 { screen.picture(VIRUS_ART, x - 14, y - 14) } else { screen.picture_scaled(VIRUS_ART, x, y, 28 - less, 28 - less) }
 }
 
 /// The picture for a size.
@@ -186,7 +186,7 @@ priv fn art_of(size: u8) -> u64 { std.num.min(size.to_u64() - 1, CELLS.len() - 1
 priv fn draw_cell(size: u8, x: i32, y: i32, wider: i32, mut screen: kit.Screen) {
     let art = art_of(size)
     if wider == 0 { screen.picture(CELLS[art], x - CELL_SIZE / 2, y - CELL_SIZE / 2) }
-    else { draw_scaled(CELLS[art], x, y, CELL_SIZE + wider, CELL_SIZE - wider, 0, mut screen) }
+    else { screen.picture_scaled(CELLS[art], x, y, CELL_SIZE + wider, CELL_SIZE - wider) }
     let number = cells_inside(size)
     let text = if number < 100_000 { "$number" } else { "${number / 1000}K" }
     let left = x - kit.text_width(text) / 2
@@ -205,19 +205,6 @@ priv fn close_eyes(size: u8, x: i32, y: i32, mut screen: kit.Screen) {
         let (eye_x, eye_y) = (x - CELL_SIZE / 2 + left, y - CELL_SIZE / 2 + eyes.y)
         screen.rect(BODY_COLORS[art], eye_x, eye_y, eyes.width, eyes.height)
         screen.rect(kit.INK, eye_x, eye_y + eyes.height / 2, eyes.width, 1)
-    }
-}
-
-/// A picture around a place, as wide and high as you like. With a `color` other than 0 it's only a shape.
-priv fn draw_scaled(art: kit.Picture, x: i32, y: i32, width: i32, height: i32, color: u8, mut screen: kit.Screen) {
-    if width <= 0 || height <= 0 { return }
-    let (art_width, art_height) = (art.width.to_i32(), art.height.to_i32())
-    for row in 0..height {
-        let line = row * art_height / height * art_width
-        for column in 0..width {
-            let pixel = art.pixels[(line + column * art_width / width).to_u64()]
-            if pixel != kit.CLEAR { screen.dot(if color == 0 { pixel } else { color }, x - width / 2 + column, y - height / 2 + row) }
-        }
     }
 }
 
@@ -242,7 +229,7 @@ priv fn Game.draw_strip(game: Game, is_calm: bool, mut screen: kit.Screen) {
     screen.text("BIGGEST", 8, 165, kit.CORAL)
     screen.text("${cells_inside(game.biggest)}", 8, 176, kit.BONE)
     screen.text("NEXT", 83, 170, kit.CORAL)
-    draw_scaled(CELLS[art_of(game.biggest + 1)], 126, 174, 26, 26, kit.MAROON, mut screen)
+    screen.picture_scaled(CELLS[art_of(game.biggest + 1)], 126, 174, 26, 26, kit.MAROON)
     screen.text("?", 124, 171, kit.PEACH)
 }
 
