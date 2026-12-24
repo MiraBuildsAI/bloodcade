@@ -4,6 +4,7 @@ Package {
     version: "0.1.1"
     deps: [
         Dep { name: "kit", source: .Path { path: "../kit" }, caps: [.Fs] }
+        Dep { name: "artery", source: .Path { path: "../games/artery" }, caps: [.Fs] }
         Dep { name: "clot", source: .Path { path: "../games/clot" }, caps: [.Fs] }
         Dep { name: "platelet", source: .Path { path: "../games/platelet" }, caps: [.Fs] }
         Dep { name: "scan", source: .Path { path: "../games/scan" }, caps: [.Fs] }

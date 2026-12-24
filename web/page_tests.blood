@@ -205,7 +205,7 @@ test "a gamepad button that is still held doesn't count again in the menu" {
 }
 
 /// All games, in the order of the menu.
-priv const GAMES: [str; 5] = ["vein", "clot", "platelet", "scan", "swarm"]
+priv const GAMES: [str; 6] = ["vein", "clot", "platelet", "scan", "swarm", "artery"]
 
 /// A finger that lands on a pixel of the game, stays for some steps and lifts. One pixel is two wide on
 /// the page.
@@ -476,7 +476,7 @@ test "nothing a finger did before the start or in a pause moves anything later" 
 
 test "the lowest button of a gamepad means the game's main button, and choosing in a menu" {
     let visit = visit()
-    for (id, main) in [("vein", kit.FIRE), ("clot", kit.UP), ("platelet", kit.FIRE), ("scan", kit.FIRE), ("swarm", kit.FIRE)] {
+    for (id, main) in [("vein", kit.FIRE), ("clot", kit.UP), ("platelet", kit.FIRE), ("scan", kit.FIRE), ("swarm", kit.FIRE), ("artery", kit.FIRE)] {
         assert visit.page.start(number_of(id), 5, "")
         visit.page.read_gamepad(1, 0.0, 0.0)
         wait(mut visit, 2)
@@ -505,6 +505,7 @@ test "each game shows only the controls it uses" {
         ("platelet", 0, 1)
         ("scan", 0, 0)
         ("swarm", 0, 0)
+        ("artery", kit.DIRECTIONS, 0)
     ] {
         assert page.find_game(number_of(id))
         assert page.about.pad() == pad && page.about.actions.len() == actions
