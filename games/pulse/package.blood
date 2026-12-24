@@ -1,0 +1,6 @@
+/// Pulse: two paddles, a ball between them, and a heart in the middle that beats faster and faster.
+Package {
+    name: "pulse"
+    version: "0.1.1"
+    deps: [Dep { name: "kit", source: .Path { path: "../../kit" }, caps: [.Fs] }]
+}

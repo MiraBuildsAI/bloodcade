@@ -1,0 +1,434 @@
+/// The rules of Pulse one by one, and how the game goes for people.
+namespace pulse
+
+priv const NOTHING: kit.Input = kit.Input { held: 0, pressed: 0 }
+
+/// A game in which the cell flies from this place, counted from the heart's middle in pixels.
+priv fn flying(x: i32, y: i32, aside: i32, is_down: bool, speed: i32) -> Game {
+    let game = new_game(1)
+    game.phase = .Playing
+    game.grip = 0
+    game.beat = 30
+    game.cell = Cell { x: (MIDDLE_X + x) * PIXEL, y: (MIDDLE_Y + y) * PIXEL, aside, is_down, speed }
+    game
+}
+
+test "the first cell is slow and comes to a paddle that hasn't moved" {
+    for seed in 0u32..200 {
+        let game = new_game(seed)
+        let stage = kit.Stage.new(seed)
+        let steps: u32 = 0
+        while game.touches == 0 {
+            assert game.phase is .Ready | .Playing
+            assert game.cell.speed == FIRST_SPEED && game.cell.aside.abs() == LEAST_ASIDE
+            game.advance(NOTHING, mut stage)
+            steps += 1
+        }
+        // Three seconds in the heart, and then 0.8 seconds in the air.
+        assert !game.cell.is_down && steps == 180 + 48 && stage.score == TOUCH_POINTS
+    }
+}
+
+test "the cell goes where the paddle sends it: straight from the middle, far aside from an end" {
+    for side in 0..2 {
+        let before: i32 = -5000
+        for offset in -16i32..=16 {
+            let game = flying(offset, if side == BOTTOM { 66 } else { -66 }, LEAST_ASIDE, side == BOTTOM, 400)
+            let stage = kit.Stage.new(1)
+            game.is_for_two = true
+            game.advance(NOTHING, mut stage)
+            assert game.touches == 1 && game.cell.is_down == (side == TOP) && game.cell.speed == 400 + TOUCH_SPEED
+            // The further from the middle, the further aside, and to the side of that end.
+            assert game.cell.aside >= before && (game.cell.aside > 0) == (offset >= 0)
+            assert offset.abs() < 3 || game.cell.aside > before
+            assert game.cell.aside.abs() >= LEAST_ASIDE && game.cell.aside.abs() <= MOST_ASIDE
+            before = game.cell.aside
+        }
+        assert before > 1000
+    }
+    // One pixel further, and it's past.
+    let game = flying(17, 66, LEAST_ASIDE, true, 400)
+    let stage = kit.Stage.new(1)
+    game.advance(NOTHING, mut stage)
+    assert game.touches == 0
+}
+
+test "a paddle that comes from the side still saves a cell beside it, but not behind it" {
+    let depths: [(i32, bool); 3] = [(71, true), (77, true), (79, false)]
+    for (depth, is_saved) in depths {
+        let game = flying(30, depth, LEAST_ASIDE, true, 256)
+        let stage = kit.Stage.new(1)
+        game.advance(kit.Input { held: 0, pressed: 0, drag: 63 }, mut stage)
+        assert (game.touches == 1) == is_saved
+        // It goes aside as from the end of the paddle, wherever the finger went.
+        assert !is_saved || game.cell.aside == 0 - MOST_ASIDE
+    }
+}
+
+test "the cell always gets to a paddle in time, whatever the walls and the heart do" (seed: u64) {
+    let random = std.rand.seeded(seed)
+    for _ in 0..3000 {
+        let speed = FIRST_SPEED + random.below(441).to_i32()
+        let aside = (LEAST_ASIDE + random.below(1001).to_i32()) * (if random.below(2) == 0 { 1 } else { -1 })
+        let game = flying(random.below(127).to_i32() - 63, random.below(133).to_i32() - 66, aside, random.below(2) == 0, speed)
+        game.touches = random.below(30).to_u32()
+        game.beat = random.below(24).to_u32()
+        game.is_thrown = false
+        game.is_for_two = true
+        let stage = kit.Stage.new(1)
+        let grips: u32 = 0
+        let steps: i32 = 0
+        let before = game.touches
+        while game.touches == before && !(game.phase is .Missed) {
+            let was_free = game.grip == 0
+            game.advance(NOTHING, mut stage)
+            if was_free && game.grip > 0 { grips += 1 }
+            steps += 1
+            // Its whole way is at most from one side to the other, and the heart holds it once at most.
+            assert steps <= 2 * LOST / speed + 2 + 42
+            let x = game.cell.x / PIXEL
+            assert x >= LEFT + 3 && x <= RIGHT - 3
+        }
+        assert grips <= 1
+    }
+}
+
+test "the heart takes the cell only while it beats, and throws it away from its middle" {
+    let places: [(i32, i32); 9] = [(0, 10), (0, -10), (8, 12), (-8, 12), (14, -10), (-14, -3), (19, 0), (-19, 0), (0, 0)]
+    for (x, y) in places {
+        for is_down in [true, false] {
+            for beat in [0u32, 6, 12, 13, 20, 40] {
+                let game = flying(x, y, LEAST_ASIDE, is_down, 256)
+                game.beat = beat
+                game.is_thrown = false
+                game.cell.speed = 0
+                let stage = kit.Stage.new(1)
+                game.advance(NOTHING, mut stage)
+                let is_beating = beat + 1 < SWELL_STEPS
+                assert (game.grip > 0) == is_beating
+                if !is_beating { continue }
+                assert game.cell.is_down == (if y == 0 { is_down } else { y > 0 })
+                assert x == 0 || (game.cell.aside > 0) == (x > 0)
+                assert game.cell.speed == THROW_SPEED && game.is_thrown
+            }
+        }
+    }
+    // Just outside of it, nothing happens.
+    let game = flying(20, 2, LEAST_ASIDE, true, 0)
+    game.beat = 3
+    game.is_thrown = false
+    let stage = kit.Stage.new(1)
+    game.advance(NOTHING, mut stage)
+    assert game.grip == 0
+}
+
+test "the heart has the cell only once until a paddle touches it" {
+    let game = flying(0, 5, LEAST_ASIDE, true, 256)
+    game.beat = 3
+    let stage = kit.Stage.new(1)
+    game.is_thrown = true
+    game.advance(NOTHING, mut stage)
+    assert game.grip == 0
+    game.is_thrown = false
+    game.advance(NOTHING, mut stage)
+    assert game.grip > 0
+}
+
+test "every touch makes the heart faster, and a lost cell calms everything" {
+    let game = flying(0, 40, LEAST_ASIDE, true, FIRST_SPEED)
+    game.is_for_two = true
+    let stage = kit.Stage.new(1)
+    let slowest = game.beat_steps()
+    let speed = game.cell.speed
+    for touches in 1u32..40 {
+        while game.touches < touches {
+            // Both paddles stay below the cell.
+            for side in 0..2 { game.paddles[side] = keep_inside(game.cell.x + PIXEL * 5) }
+            game.advance(NOTHING, mut stage)
+        }
+        assert game.beat_steps() < slowest || touches > MOST_TOUCHES
+        assert game.cell.speed > speed || speed == TOP_SPEED
+        slowest = game.beat_steps()
+        speed = game.cell.speed
+        assert game.pace() >= 1 && game.pace() <= 5
+    }
+    // Once a second at first, and 2.5 times a second at the end.
+    assert slowest == 24 && speed == TOP_SPEED && game.pace() == 5
+    while !(game.phase is .Missed) {
+        for side in 0..2 { game.paddles[side] = keep_inside(if game.cell.x > MIDDLE_X * PIXEL { 0 } else { 999 * PIXEL }) }
+        game.advance(NOTHING, mut stage)
+    }
+    assert game.beat_steps() == CALM_BEAT && game.pace() == 1
+    while game.phase is .Missed { game.advance(NOTHING, mut stage) }
+    assert game.cell.speed == FIRST_SPEED + ROUND_SPEED && game.grip == SERVE_STEPS
+}
+
+/// How long it takes until the cell is at a paddle, and whether somebody gets it who sees everything 0.25
+/// seconds late, starts from the worst place and only has keys.
+priv fn time_to_paddle(mut game: Game) -> (u32, bool) {
+    let side = if game.cell.is_down { BOTTOM } else { TOP }
+    let landing = game.landing()
+    let paddle = if landing > MIDDLE_X * PIXEL { keep_inside(0) } else { keep_inside(999 * PIXEL) }
+    game.paddles = [paddle; 2]
+    game.is_for_two = true
+    let (left, right) = if side == BOTTOM { (kit.LEFT, kit.RIGHT) } else { (kit.SECOND_LEFT, kit.SECOND_RIGHT) }
+    let button = if landing > MIDDLE_X * PIXEL { right } else { left }
+    let stage = kit.Stage.new(1)
+    let steps: u32 = 0
+    let arrived: u32 = 0
+    let touches = game.touches
+    while game.touches == touches && !(game.phase is .Missed) {
+        steps += 1
+        let is_near = (landing - game.paddles[side]).abs() < 6 * PIXEL
+        let held = if steps > 15 && !is_near { button } else { 0 }
+        game.advance(kit.Input { held, pressed: if steps == 16 { held } else { 0 } }, mut stage)
+        if arrived == 0 && depth_of(game.cell) >= MEET { arrived = steps }
+        if game.touches > touches { arrived = steps }
+    }
+    (arrived, game.touches > touches)
+}
+
+test "nobody is too slow for the heart: every throw can be caught, from the far wall and with keys" {
+    let stage = kit.Stage.new(1)
+    let least: u32 = 999
+    let throws: u32 = 0
+    for speed in FIRST_SPEED..=TOP_SPEED {
+        if speed % 11 != 0 && speed != TOP_SPEED { continue }
+        for x in -20i32..=20 {
+            for y in -20i32..=20 {
+                for is_down in [true, false] {
+                    if y != 0 && is_down != (y > 0) { continue }
+                    let game = flying(x, y, LEAST_ASIDE, is_down, speed)
+                    game.beat = 3
+                    game.is_thrown = false
+                    advance_heart(mut game, mut stage)
+                    if game.grip == 0 { continue }
+                    let (steps, is_caught) = time_to_paddle(mut game)
+                    throws += 1
+                    least = std.num.min(least, steps)
+                    if !is_caught { let _ = dbg("$speed $x $y ${game.cell} ${game.grip} $steps") }
+                    assert is_caught
+                }
+            }
+        }
+    }
+    assert least >= FAIR_STEPS && throws > 50_000
+}
+
+test "nor for the other paddle, at any speed and in any direction" {
+    for speed in FIRST_SPEED..=TOP_SPEED {
+        for x in [-63i32, -20, 1, 40, 63] {
+            for aside in [LEAST_ASIDE, 400, -700, 1000, 0 - MOST_ASIDE] {
+                let game = flying(x, -67, aside, true, speed)
+                let (steps, is_caught) = time_to_paddle(mut game)
+                assert steps >= FAIR_STEPS && is_caught
+            }
+        }
+    }
+}
+
+test "a second player can join until the first cell comes, and then has the upper paddle" {
+    let joins: [(u8, bool); 6] = [
+        (kit.SECOND_LEFT, true), (kit.SECOND_RIGHT, true), (kit.SECOND_LANDS, true)
+        (kit.LEFT, false), (kit.RIGHT, false), (kit.FIRE, false)
+    ]
+    for (button, is_joining) in joins {
+        for wait in [0u32, 100, 178, 179, 300] {
+            let game = new_game(4)
+            let stage = kit.Stage.new(4)
+            for _ in 0..wait { game.advance(NOTHING, mut stage) }
+            let was_waiting = game.phase is .Ready
+            game.advance(kit.Input { held: button, pressed: button }, mut stage)
+            assert was_waiting == (wait < 180)
+            assert game.is_for_two == (is_joining && was_waiting)
+            // Whoever joins gets the whole time to get ready, but only once.
+            if game.is_for_two {
+                assert game.grip == READY_STEPS - 1
+                for _ in 0..50 { game.advance(kit.Input { held: kit.SECOND_LANDS, pressed: kit.SECOND_LANDS }, mut stage) }
+                assert game.grip == READY_STEPS - 51
+            }
+        }
+    }
+}
+
+test "each player moves only their own paddle, both at the same time" {
+    let game = new_game(4)
+    let stage = kit.Stage.new(4)
+    game.advance(kit.Input { held: kit.SECOND_LANDS, pressed: kit.SECOND_LANDS }, mut stage)
+    let start = game.paddles
+    game.advance(kit.Input { held: 0, pressed: 0, drag: 20, second_drag: -30 }, mut stage)
+    assert game.paddles[BOTTOM] == start[BOTTOM] + 20 * PIXEL && game.paddles[TOP] == start[TOP] - 30 * PIXEL
+    game.advance(kit.Input { held: kit.LEFT | kit.SECOND_RIGHT, pressed: kit.LEFT }, mut stage)
+    assert game.paddles[BOTTOM] < start[BOTTOM] + 20 * PIXEL && game.paddles[TOP] > start[TOP] - 30 * PIXEL
+    let before = game.paddles
+    game.advance(kit.Input { held: kit.RIGHT, pressed: kit.RIGHT }, mut stage)
+    assert game.paddles[BOTTOM] > before[BOTTOM] && game.paddles[TOP] == before[TOP]
+    // A game for one has no use for the second player's.
+    let alone = new_game(4)
+    for _ in 0..200 { alone.advance(NOTHING, mut stage) }
+    let other = alone.clone()
+    alone.advance(NOTHING, mut stage)
+    other.advance(kit.Input { held: kit.SECOND_LEFT, pressed: kit.SECOND_LEFT, second_drag: 40 }, mut stage)
+    assert other.paddles == alone.paddles && !other.is_for_two
+}
+
+test "a game for two goes to seven points, and says who has won" {
+    for loser in 0..2 {
+        let game = new_game(7)
+        let stage = kit.Stage.new(7)
+        game.advance(kit.Input { held: kit.SECOND_LANDS, pressed: kit.SECOND_LANDS }, mut stage)
+        let steps: u64 = 0
+        while !stage.is_over() {
+            // One paddle is always where the cell is, and the other one never.
+            game.paddles[1 - loser] = keep_inside(game.cell.x)
+            game.paddles[loser] = keep_inside(if game.cell.x > MIDDLE_X * PIXEL { 0 } else { 999 * PIXEL })
+            game.advance(NOTHING, mut stage)
+            steps += 1
+            assert game.drops == FIRST_DROPS && game.points[loser] == 0 && steps < 20_000
+        }
+        assert game.points[1 - loser] == WINNING && stage.score == game.points[BOTTOM]
+        assert stage.outcome() == (if loser == TOP { kit.Outcome.Won } else { kit.Outcome.Lost })
+    }
+}
+
+test "alone, three lost drops end the game, and points against the computer are worth more at a fast heart" {
+    let game = new_game(3)
+    let stage = kit.Stage.new(3)
+    for drops in 1u32..=3 {
+        while game.drops > FIRST_DROPS - drops {
+            game.paddles[BOTTOM] = keep_inside(if game.cell.x > MIDDLE_X * PIXEL { 0 } else { 999 * PIXEL })
+            game.advance(NOTHING, mut stage)
+        }
+        assert (game.phase is .Ending) == (drops == 3)
+    }
+    for _ in 0..ENDING_STEPS { game.advance(NOTHING, mut stage) }
+    assert stage.outcome() is .Lost && stage.score == 0
+    for (touches, points) in [(0u32, 100u32), (3, 100), (4, 200), (12, 400), (16, 500), (50, 500)] {
+        let game = flying(50, -80, LEAST_ASIDE, false, FIRST_SPEED)
+        let stage = kit.Stage.new(3)
+        game.touches = touches
+        for _ in 0..4 { game.advance(NOTHING, mut stage) }
+        assert game.phase is .Missed && stage.score == points && game.computer.lost == 1 && game.drops == FIRST_DROPS
+    }
+}
+
+test "the computer gets better with each point it loses" {
+    // How many of 600 cells it gets, at the same speed.
+    let before: u32 = 0
+    for lost in [0u32, 3, 6, 12] {
+        let caught: u32 = 0
+        for seed in 0u32..600 {
+            let game = new_game(seed)
+            game.computer.lost = lost
+            let random = std.rand.seeded(seed.to_u64())
+            let aside = (LEAST_ASIDE + random.below(900).to_i32()) * (if random.below(2) == 0 { 1 } else { -1 })
+            game.phase = .Playing
+            game.grip = 0
+            game.cell = Cell { x: (MIDDLE_X + random.below(100).to_i32() - 50) * PIXEL, y: (MIDDLE_Y + 67) * PIXEL, aside, is_down: false, speed: 520 }
+            surprise_computer(mut game)
+            let stage = kit.Stage.new(1)
+            while game.touches == 0 && !(game.phase is .Missed) { game.advance(NOTHING, mut stage) }
+            caught += game.touches
+        }
+        assert caught > before + 15
+        before = caught
+    }
+    // Good, but never perfect.
+    assert before > 480 && before < 580
+}
+
+// ---- How it goes for people ----
+
+/// Somebody who sees everything late, and goes to where the cell will come down, but not quite. The faster
+/// it is, the more often they are wrong.
+priv struct Person {
+    /// How many steps late, and how often they are wrong.
+    delay: u64
+    slips: i32
+    side: u64
+    /// Where they thought the cell would come down in the last steps, and whether it came to them.
+    landings: [i32; 32]
+    is_coming: [bool; 32]
+    error: i32
+    seen: (bool, bool)
+}
+
+priv fn new_person(delay: u64, slips: i32, side: u64) -> Person {
+    Person { delay, slips, side, landings: [MIDDLE_X * PIXEL; 32], is_coming: [false; 32], error: 0, seen: (false, false) }
+}
+
+/// How far they drag in the next step.
+priv fn Person.play(mut person: Person, game: Game, mut random: std.rand.Rng) -> i8 {
+    let now = game.age.to_u64() % 32
+    person.landings[now] = game.landing()
+    person.is_coming[now] = game.cell.is_down == (person.side == BOTTOM) && !(game.phase is .Missed)
+    let seen = (game.cell.is_down, game.grip > 0)
+    if seen != person.seen {
+        person.seen = seen
+        let chance = (20 + (game.cell.speed - FIRST_SPEED) * 3 / 10) * person.slips
+        let error = if random.below(1000).to_i32() < chance { 18 + random.below(16).to_i32() } else { random.below(12).to_i32() }
+        person.error = (if random.below(2) == 0 { error } else { 0 - error }) * PIXEL
+    }
+    let then = (now + 32 - person.delay) % 32
+    let goal = if person.is_coming[then] { person.landings[then] + person.error } else { MIDDLE_X * PIXEL }
+    std.num.clamp((keep_inside(goal) - game.paddles[person.side]) / PIXEL, -6, 6).to_i8()
+}
+
+/// What a game was like.
+@derive(Copy)
+priv struct Story { steps: u32, score: u32, cells: u32, touches: u32, throws: u32, fastest: i32 }
+
+/// Plays a whole game with somebody at the bottom, against the computer or somebody else.
+priv fn tell_game(seed: u32, delay: u64, slips: i32, is_for_two: bool) -> Story {
+    let round: kit.Round<Game> = kit.start_round(seed)
+    let random = std.rand.seeded(seed.to_u64())
+    let bottom = new_person(delay, slips, BOTTOM)
+    let top = new_person(delay, slips, TOP)
+    if is_for_two { round.step(kit.SECOND_LANDS) }
+    let story = Story { steps: 0, score: 0, cells: 0, touches: 0, throws: 0, fastest: 0 }
+    let (touches, was_held) = (0u32, false)
+    while !round.stage().is_over() {
+        let drag = bottom.play(round.game(), mut random)
+        let second_drag = if is_for_two { top.play(round.game(), mut random) } else { 0 }
+        round.step(0, drag, .None, second_drag)
+        let game: view Game = round.game()
+        story.steps += 1
+        if game.touches > touches { story.touches += 1 }
+        if game.grip > 0 && !was_held && game.touches > 0 { story.throws += 1 }
+        touches = game.touches
+        was_held = game.grip > 0
+        story.fastest = std.num.max(story.fastest, game.cell.speed)
+        assert story.steps < 100_000
+    }
+    story.cells = round.game().rounds
+    story.score = round.stage().score
+    story
+}
+
+/// The middle one of some numbers.
+priv fn middle_one(mut numbers: Vec<u32>) -> u32 {
+    numbers.sort()
+    numbers[numbers.len() / 2]
+}
+
+test "a game lasts some minutes for people, and the heart takes part in it" {
+    // Somebody attentive, somebody careless, and two attentive ones against each other: how many steps late,
+    // how often wrong, and between how many seconds the usual game is.
+    let people: [(u64, i32, bool, u32, u32); 3] = [(15, 1, false, 110, 190), (20, 3, false, 60, 110), (15, 1, true, 170, 270)]
+    for (delay, slips, is_for_two, shortest, longest) in people {
+        let seconds: Vec<u32> = []
+        let (cells, touches, throws) = (0u32, 0u32, 0u32)
+        for seed in 1u32..=60 {
+            let story = tell_game(seed, delay, slips, is_for_two)
+            seconds.push(story.steps / 60)
+            cells += story.cells
+            touches += story.touches
+            throws += story.throws
+        }
+        let usual = middle_one(mut seconds)
+        assert usual >= shortest && usual <= longest
+        assert touches > cells * 4 && touches < cells * 25
+        // About every fifth touch ends in the heart's grip.
+        assert throws * 8 > touches && throws * 3 < touches
+    }
+}

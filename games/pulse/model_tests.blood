@@ -1,0 +1,363 @@
+/// A second Pulse, written from the description of the rules and not from their code. It counts from the
+/// heart's middle, moves the cell one unit at a time, and looks at everything in every step.
+namespace pulse
+
+@derive(Copy)
+priv enum Part { Waiting, Rally, Pause, Over }
+
+priv struct Model {
+    part: Part = .Waiting
+    clock: u32 = 0
+    is_two: bool = false
+    /// The cell, from the heart's middle in 256ths of a pixel. `way` is 1 down and -1 up.
+    x: i32 = 0
+    y: i32 = 0
+    way: i32 = 1
+    aside: i32 = 0
+    speed: i32 = 0
+    /// Steps that the heart still holds it, and whether it may take it again.
+    held: u32 = 0
+    is_used: bool = true
+    touches: u32 = 0
+    since_beat: u32 = 0
+    /// The paddles' middles from the middle of the screen, how fast keys push them, and the wall they stop at.
+    bottom: i32 = 0
+    top: i32 = 0
+    bottom_push: i32 = 0
+    top_push: i32 = 0
+    bottom_points: u32 = 0
+    top_points: u32 = 0
+    drops: u32 = 3
+    played: u32 = 0
+    /// Whether the next cell goes down.
+    to_bottom: bool = true
+    lost_by_computer: u32 = 0
+    blind_for: u32 = 0
+    mistake: i32 = 0
+    score: u32 = 0
+    sounds: u32 = 0
+    result: Option<bool> = .None
+    dice: std.rand.Rng
+}
+
+priv const WALL_AT: i32 = 66 * 256
+
+priv fn new_model(seed: u32) -> Model {
+    let model = Model { dice: std.rand.seeded(seed.to_u64()) }
+    model.new_cell(180)
+    model
+}
+
+priv fn Model.new_cell(mut model: Model, wait: u32) {
+    let hardness: i32 = if model.played > 12 { 12 } else { model.played.to_i32() }
+    let spread: i32 = if hardness * 80 > 500 { 500 } else { hardness * 80 }
+    let far = 100 + model.dice.below((spread + 1).to_u64()).to_i32()
+    let is_right = model.dice.below(2) == 0
+    model.x = 0
+    model.y = 0
+    model.aside = if is_right { far } else { -far }
+    model.way = if model.to_bottom { 1 } else { -1 }
+    model.speed = 360 + 10 * hardness
+    model.held = wait
+    model.is_used = true
+    model.confuse_computer()
+}
+
+priv fn Model.confuse_computer(mut model: Model) {
+    let skill: u32 = if model.lost_by_computer > 12 { 12 } else { model.lost_by_computer }
+    let is_blunder = model.dice.below(3 + skill.to_u64()) == 0
+    let pixels: i32 = if is_blunder { 20 + model.dice.below(14).to_i32() } else { model.dice.below(11).to_i32() }
+    if model.dice.below(2) == 1 { pixels = -pixels }
+    model.mistake = pixels * 256
+    model.blind_for = 24 - skill
+}
+
+/// Goes a way aside, one unit at a time, and turns at the walls. Gives the place, and whether it turned an
+/// odd number of times.
+priv fn walk_aside(start: i32, way: i32) -> (i32, bool) {
+    let most = WALL_AT - 3 * 256
+    let place = start
+    let step: i32 = if way < 0 { -1 } else { 1 }
+    let has_turned = false
+    for _ in 0..way.abs() {
+        if (place + step).abs() > most {
+            step = -step
+            has_turned = !has_turned
+        }
+        place += step
+    }
+    (place, has_turned)
+}
+
+/// A part of a way in 1024ths, cut off towards zero.
+priv fn part_of(way: i32, share: i32) -> i32 {
+    let size = way * share.abs() / 1024
+    if share < 0 { -size } else { size }
+}
+
+/// How fast a key pushes in this step.
+priv fn next_push(push: i32, is_left: bool, is_right: bool, is_new: bool) -> i32 {
+    if is_left == is_right { return 0 }
+    if is_new || push == 0 { return 320 }
+    if push + 64 > 1152 { 1152 } else { push + 64 }
+}
+
+priv fn stop_at_walls(paddle: i32) -> i32 {
+    let most = WALL_AT - 14 * 256
+    if paddle > most { most } else if paddle < -most { -most } else { paddle }
+}
+
+priv fn Model.beat_length(model: Model) -> u32 { if model.touches >= 18 { 24 } else { 60 - 2 * model.touches } }
+
+priv fn Model.worth(model: Model) -> u32 {
+    match model.touches { 0 | 1 | 2 | 3 => 1, 4 | 5 | 6 | 7 => 2, 8 | 9 | 10 | 11 => 3, 12 | 13 | 14 | 15 => 4, _ => 5 }
+}
+
+/// One step, with the buttons that are down and the one that went down.
+priv fn Model.tick(mut model: Model, held: u8, pressed: u8, drag: i32, top_drag: i32) {
+    model.sounds = 0
+    model.clock += 1
+    if model.part is .Over {
+        if model.clock >= (if model.is_two { 150 } else { 70 }) { model.result = .Some(model.bottom_points > model.top_points) }
+        return
+    }
+    // Up is the second player's left, down their right, and the second action their finger.
+    if model.part is .Waiting && !model.is_two && (held & 1 != 0 || held & 2 != 0 || pressed & 32 != 0) {
+        model.is_two = true
+        model.held = 180
+        model.sounds |= 1 << 12
+    }
+    let old_bottom = model.bottom
+    let old_top = model.top
+    let is_left = held & 4 != 0
+    let is_right = held & 8 != 0
+    model.bottom_push = next_push(model.bottom_push, is_left, is_right, pressed & 12 != 0)
+    model.bottom = stop_at_walls(model.bottom + (if is_left { -model.bottom_push } else { model.bottom_push }) + drag * 256)
+    if model.is_two {
+        model.top_push = next_push(model.top_push, held & 1 != 0, held & 2 != 0, pressed & 3 != 0)
+        model.top = stop_at_walls(model.top + (if held & 1 != 0 { -model.top_push } else { model.top_push }) + top_drag * 256)
+    } else {
+        model.think()
+    }
+    match model.part {
+        .Pause => if model.clock >= 50 {
+            model.part = .Rally
+            model.clock = 0
+            model.new_cell(90)
+        }
+        _ if model.held > 0 => {
+            model.held -= 1
+            if model.held == 0 {
+                model.since_beat = 0
+                model.sounds |= 1 << 9
+                if model.part is .Waiting {
+                    model.part = .Rally
+                    model.clock = 0
+                }
+            }
+        }
+        _ => model.move_cell(old_bottom, old_top)
+    }
+    model.pulse()
+}
+
+/// The computer's turn.
+priv fn Model.think(mut model: Model) {
+    if model.blind_for > 0 {
+        model.blind_for -= 1
+        return
+    }
+    let skill: i32 = if model.lost_by_computer > 14 { 14 } else { model.lost_by_computer.to_i32() }
+    let most = 200 + 40 * skill
+    let goal: i32 = 0
+    if model.way == -1 && !(model.part is .Pause) {
+        let (landing, _) = walk_aside(model.x, part_of(67 * 256 + model.y, model.aside))
+        goal = landing + model.mistake
+    } else {
+        most = 100 + 20 * skill
+    }
+    for _ in 0..most { if model.top < goal { model.top += 1 } else if model.top > goal { model.top -= 1 } }
+    model.top = stop_at_walls(model.top)
+}
+
+priv fn Model.move_cell(mut model: Model, old_bottom: i32, old_top: i32) {
+    let (x, has_turned) = walk_aside(model.x, part_of(model.speed, model.aside))
+    model.x = x
+    if has_turned {
+        model.aside = -model.aside
+        model.sounds |= 1 << 7
+    }
+    model.y += model.way * model.speed
+    let far = model.y * model.way
+    if far >= 84 * 256 {
+        model.lose()
+        return
+    }
+    if far < 67 * 256 || far >= 79 * 256 { return }
+    // Everywhere the paddle has been in this step.
+    let (old, now) = if model.way == 1 { (old_bottom, model.bottom) } else { (old_top, model.top) }
+    let left = if old < now { old } else { now }
+    let right = if old < now { now } else { old }
+    let is_met = model.x > left - 17 * 256 && model.x < right + 17 * 256
+    if !is_met { return }
+    let offset = model.x - now
+    model.aside = limit_aside(offset * 1100 / (17 * 256), model.aside)
+    model.sounds |= if model.way == 1 { 1 << 5 } else { 1 << 6 }
+    if model.way == 1 && !model.is_two { model.score += 10 * model.worth() }
+    model.y = model.way * 67 * 256
+    model.way = -model.way
+    model.speed = if model.speed + 14 > 800 { 800 } else { model.speed + 14 }
+    model.is_used = false
+    model.touches += 1
+    model.confuse_computer()
+}
+
+priv fn limit_aside(wanted: i32, before: i32) -> i32 {
+    if wanted > 0 { return if wanted < 100 { 100 } else if wanted > 1100 { 1100 } else { wanted } }
+    if wanted < 0 { return if wanted > -100 { -100 } else if wanted < -1100 { -1100 } else { wanted } }
+    if before < 0 { -100 } else { 100 }
+}
+
+priv fn Model.lose(mut model: Model) {
+    let is_bottom = model.way == 1
+    let is_over = false
+    if model.is_two {
+        if is_bottom { model.top_points += 1 } else { model.bottom_points += 1 }
+        is_over = model.top_points == 7 || model.bottom_points == 7
+        model.score = model.bottom_points
+        model.sounds |= 1 << 10
+    } else if is_bottom {
+        model.drops -= 1
+        is_over = model.drops == 0
+        model.sounds |= 1 << 11
+    } else {
+        model.score += 100 * model.worth()
+        model.lost_by_computer += 1
+        model.sounds |= 1 << 10
+    }
+    if is_over { model.sounds |= 1 << 13 }
+    model.part = if is_over { .Over } else { .Pause }
+    model.clock = 0
+    model.touches = 0
+    model.played += 1
+    model.to_bottom = is_bottom
+}
+
+/// The heart's turn.
+priv fn Model.pulse(mut model: Model) {
+    model.since_beat += 1
+    if model.since_beat >= model.beat_length() {
+        model.since_beat = 0
+        model.sounds |= 1 << (model.worth() - 1)
+    }
+    let can_grip = model.part is .Rally && model.held == 0 && !model.is_used && model.since_beat < 14
+    if !can_grip || model.x * model.x + model.y * model.y > 20 * 256 * 20 * 256 { return }
+    let height = model.y.abs()
+    if height >= 256 { model.way = if model.y > 0 { 1 } else { -1 } } else { height = 256 }
+    model.aside = limit_aside(model.x * 1024 / height, model.aside)
+    model.speed = if model.speed + 32 > 800 { 800 } else { model.speed + 32 }
+    model.is_used = true
+    // Whole steps until the paddle.
+    let steps: u32 = 0
+    let left = 67 * 256 - model.y * model.way
+    while left >= model.speed {
+        left -= model.speed
+        steps += 1
+    }
+    model.held = if steps < 36 { 42 - steps } else { 6 }
+    model.sounds |= 1 << 8
+    model.confuse_computer()
+}
+
+/// Everything that can be seen from outside, the same or not.
+priv fn is_same(game: Game, stage: kit.Stage, model: Model) -> bool {
+    let cell = game.cell()
+    let part: Phase = match model.part { .Waiting => .Ready, .Rally => .Playing, .Pause => .Missed, .Over => .Ending }
+    game.phase() == part && game.is_for_two() == model.is_two
+        && cell.x == 72 * 256 + model.x && cell.y == 96 * 256 + model.y && cell.aside == model.aside
+        && cell.speed == model.speed && cell.is_down == (model.way == 1)
+        && game.grip() == model.held && game.touches() == model.touches && game.beat_steps() == model.beat_length()
+        && game.paddle(BOTTOM) == 72 * 256 + model.bottom && game.paddle(TOP) == 72 * 256 + model.top
+        && game.points(BOTTOM) == model.bottom_points && game.points(TOP) == model.top_points
+        && game.level() == model.lost_by_computer && game.drops == model.drops
+        && stage.score == model.score && stage.sounds() == model.sounds
+        && (match model.result {
+            .None => stage.outcome() is .Playing
+            .Some(has_won) => stage.outcome() == (if has_won { kit.Outcome.Won } else { kit.Outcome.Lost })
+        })
+}
+
+/// How somebody plays in these tests.
+@derive(Copy, Eq)
+priv enum Player {
+    /// Presses and drags without looking.
+    Wild
+    /// Goes to where the cell comes, and now and then not quite.
+    Careless
+    /// Always gets it.
+    Careful
+}
+
+/// Plays a whole game in both, and compares them after every step. Gives the number of steps.
+priv fn compare(seed: u32, first: Player, second: Option<Player>, limit: u64) -> u64 {
+    let random = std.rand.seeded(seed.to_u64() + 77)
+    let round: kit.Round<Game> = kit.start_round(seed)
+    let model = new_model(seed)
+    let before: u8 = 0
+    let steps: u64 = 0
+    let joins_at = random.below(170)
+    while !round.stage().is_over() && steps < limit {
+        let held: u8 = 0
+        let (bottom, drag) = choose(first, round.game(), BOTTOM, before, mut random)
+        held |= bottom
+        let top_drag: i8 = 0
+        if second is .Some(player) {
+            if round.game().is_for_two() {
+                let (top, way) = choose(player, round.game(), TOP, before, mut random)
+                held |= top
+                top_drag = way
+            } else if steps == joins_at {
+                let ways: [u8; 3] = [kit.SECOND_LEFT, kit.SECOND_RIGHT, kit.SECOND_LANDS]
+                held |= ways[seed.to_u64() % 3]
+            }
+        }
+        round.step(held, drag, .None, top_drag)
+        model.tick(held, held & ~before, drag.to_i32(), top_drag.to_i32())
+        before = held
+        steps += 1
+        if !is_same(round.game(), round.stage(), model) {
+            let _ = dbg("seed $seed, step $steps, cell ${round.game().cell()}")
+            assert false
+        }
+    }
+    steps
+}
+
+/// What a player does next: buttons, and how far the finger drags.
+priv fn choose(player: Player, game: Game, side: u64, before: u8, mut random: std.rand.Rng) -> (u8, i8) {
+    let (left, right) = if side == BOTTOM { (kit.LEFT, kit.RIGHT) } else { (kit.SECOND_LEFT, kit.SECOND_RIGHT) }
+    if player is .Wild {
+        let held = if random.below(9) == 0 { random.below(4) } else { (before & left / left).to_u64() + (before & right / right).to_u64() * 2 }
+        let drag = if random.below(30) == 0 { random.below(127).to_i32() - 63 } else { 0 }
+        return ((if held % 2 == 1 { left } else { 0 }) | (if held > 1 { right } else { 0 }), drag.to_i8())
+    }
+    let sloppy: i32 = if player is .Careless { 22 - (game.touches * 13 % 45).to_i32() } else { (game.touches * 13 % 27).to_i32() - 13 }
+    let is_coming = game.cell.is_down == (side == BOTTOM)
+    let way = (if is_coming { game.landing() + sloppy * PIXEL } else { MIDDLE_X * PIXEL }) - game.paddles[side]
+    if game.rounds % 2 == 0 { return (if way < -512 { left } else if way > 512 { right } else { 0 }, 0) }
+    (0, std.num.clamp(way / PIXEL, -5, 5).to_i8())
+}
+
+test "random games go exactly as in a simple model, for one and for two" (seed: u64) {
+    let from = seed.to_u32() % 100_000 * 40
+    let steps: u64 = 0
+    for i in 0u32..4 {
+        steps += compare(from + i, .Wild, .None, 9_000)
+        steps += compare(from + i, .Careless, .None, 9_000)
+        steps += compare(from + i, .Careful, .None, 9_000)
+        steps += compare(from + i, .Careful, .Some(.Careless), 9_000)
+        steps += compare(from + i, .Wild, .Some(.Careful), 9_000)
+        steps += compare(from + i, .Careful, .Some(.Careful), 6_000)
+    }
+    assert steps > 60_000
+}

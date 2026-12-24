@@ -1,0 +1,211 @@
+/// How Pulse looks. Nothing here changes the game.
+namespace pulse
+
+/// How wide the heart is in each step after a beat, while it swells and goes back.
+priv const SWELLING: [i32; 20] = [30, 34, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 34, 31, 29, 27, 26, 25]
+/// And while it rests.
+priv const RESTING: i32 = 24
+
+/// How far a blip on the line has gone in a step after a beat.
+priv const BLIP_SPEED: i32 = 3
+/// How much higher than the line each pixel of a blip is.
+priv const BLIP: [i32; 9] = [1, 2, -3, -7, -4, 4, 6, 2, -1]
+
+priv fn draw_game(game: Game, stage: kit.Stage, view: kit.View, mut screen: kit.Screen) {
+    screen.flow(if view.is_calm { 0 } else { game.age }, LEFT, 0, RIGHT - LEFT, kit.HEIGHT)
+    let is_dead = game.phase is .Ending && !game.is_for_two
+    // Whoever has won or lost, the heart goes on.
+    let beat = if game.phase is .Ending { game.time % CALM_BEAT } else { game.beat }
+    draw_line(if is_dead || view.is_calm { 100 } else { beat }, mut screen)
+    screen.walls(if game.is_for_two { 0 } else { kit.BAR_HEIGHT })
+    game.draw_heart(beat, is_dead, mut screen)
+    game.draw_paddle(BOTTOM, mut screen)
+    screen.turn(true)
+    game.draw_paddle(TOP, mut screen)
+    screen.turn(false)
+    if game.phase is .Ready | .Playing { game.draw_cell(view.is_calm, mut screen) }
+    if game.is_for_two {
+        for side in 0..2 {
+            screen.turn(side == TOP)
+            game.draw_points(side, view.is_calm, mut screen)
+        }
+        screen.turn(false)
+    } else {
+        screen.rect(kit.INK, 0, 0, kit.WIDTH, kit.BAR_HEIGHT)
+        screen.score_line(kit.SPARE, stage.score, view.best)
+        screen.spares(game.drops)
+    }
+    game.draw_words(view.is_calm, mut screen)
+}
+
+/// What each player has to read, the right way up for them.
+priv fn Game.draw_words(game: Game, is_calm: bool, mut screen: kit.Screen) {
+    if game.phase is .Ending {
+        // The page shows its own words after that.
+        if has_ended(game) { return }
+        if !game.is_for_two {
+            if game.time > 20 { screen.sign("FLATLINE", MIDDLE_X, 118) }
+            return
+        }
+        for side in 0..2 {
+            screen.turn(side == TOP)
+            screen.sign(if game.points[side] == WINNING { "YOU WIN!" } else { "YOU LOSE" }, MIDDLE_X, 126)
+        }
+        screen.turn(false)
+        return
+    }
+    if !(game.phase is .Ready) { return }
+    if game.is_for_two {
+        for side in 0..2 {
+            screen.turn(side == TOP)
+            screen.text_centered("FIRST TO $WINNING", 146, kit.GOLD)
+        }
+        screen.turn(false)
+        return
+    }
+    if !is_calm && game.age / 20 % 4 == 3 { return }
+    screen.turn(true)
+    screen.text_centered("TOUCH HERE", 121, kit.GOLD)
+    screen.text_centered("OR PRESS A OR D", 133, kit.GOLD)
+    screen.text_centered("TO PLAY TOO", 145, kit.GOLD)
+    screen.turn(false)
+}
+
+/// The line that shows the beats, like on the machine beside a hospital bed.
+priv fn draw_line(beat: u32, mut screen: kit.Screen) {
+    screen.rect(kit.DUSK, LEFT, MIDDLE_Y, RIGHT - LEFT, 1)
+    let far = 16 + std.num.min(beat, 40).to_i32() * BLIP_SPEED
+    for i in 0..BLIP.len() {
+        let away = far + i.to_i32()
+        if away >= RIGHT - MIDDLE_X { return }
+        let next = if i + 1 < BLIP.len() { BLIP[i + 1] } else { 0 }
+        let (low, high) = (std.num.min(BLIP[i], next), std.num.max(BLIP[i], next))
+        for x in [MIDDLE_X + away, MIDDLE_X - away] {
+            screen.dot(kit.INK, x, MIDDLE_Y)
+            screen.rect(kit.MAROON, x, MIDDLE_Y - high, 1, high - low + 1)
+        }
+    }
+}
+
+priv fn Game.draw_heart(game: Game, beat: u32, is_dead: bool, mut screen: kit.Screen) {
+    let is_gripping = game.grip > 0 && game.touches > 0
+    let width = if is_dead { RESTING - 2 }
+        // It trembles while it holds a cell that it has caught.
+        else if is_gripping { 35 + (game.grip / 2 % 2).to_i32() * 2 }
+        else { width_after(beat) }
+    let look = std.num.clamp((game.cell.x - MIDDLE_X * PIXEL) / (20 * PIXEL), -1, 1)
+    draw_heart_at(MIDDLE_X, MIDDLE_Y, width, if is_dead { 0 } else { game.pace() }, look, is_gripping, mut screen)
+}
+
+/// How wide the heart is so many steps after a beat.
+priv fn width_after(beat: u32) -> i32 { if beat.to_u64() < SWELLING.len() { SWELLING[beat.to_u64()] } else { RESTING } }
+
+/// The heart around its middle. At pace 0 it has stopped.
+priv fn draw_heart_at(x: i32, y: i32, width: i32, pace: u32, look: i32, is_wide_awake: bool, mut screen: kit.Screen) {
+    let art: u64 = match pace { 0 | 1 => 0, 2 | 3 => 1, _ => 2 }
+    screen.picture_scaled(HEARTS[art], x, y, width, width * 33 / 37)
+    let apart = width / 5
+    for side in [-1i32, 1] {
+        let eye = x + side * apart - 1
+        if pace == 0 {
+            screen.rect(kit.INK, eye - 1, y - 1, 4, 1)
+        } else if is_wide_awake || width > 30 {
+            screen.rect(kit.BONE, eye - 1, y - 4, 4, 4)
+            screen.rect(kit.INK, eye + look, y - 3, 2, 2)
+        } else {
+            screen.rect(kit.BONE, eye, y - 3, 3, 3)
+            screen.rect(kit.INK, eye + (if look > 0 { 1 } else { 0 }), y - 2, 2, 2)
+        }
+    }
+    if is_wide_awake { screen.rect(kit.INK, x - 1, y + 3, 3, 3) } else { screen.rect(kit.INK, x - 1, y + 3, 3, 1) }
+}
+
+/// A plaster that dips when the cell lands on it. For the one at the top the screen is turned.
+priv fn Game.draw_paddle(game: Game, side: u64, mut screen: kit.Screen) {
+    let middle = if side == TOP { kit.WIDTH - game.paddles[side] / PIXEL } else { game.paddles[side] / PIXEL }
+    let dip: i32 = if game.since_touch[side] < 5 { 1 } else { 0 }
+    let y = MIDDLE_Y + PADDLE_FAR + dip
+    if side == TOP { screen.picture(COOL_PLASTER, middle - PADDLE_HALF, y) } else { screen.picture(WARM_PLASTER, middle - PADDLE_HALF, y) }
+}
+
+/// The cell with its trail, or in the heart's grip with dots that show where it will go.
+priv fn Game.draw_cell(game: Game, is_calm: bool, mut screen: kit.Screen) {
+    let cell = game.cell
+    let (x, y) = (cell.x / PIXEL, cell.y / PIXEL)
+    let along: i32 = if cell.is_down { 1 } else { -1 }
+    if game.grip > 0 {
+        let start = std.num.max(25 - (y - MIDDLE_Y) * along, 8)
+        for i in 0i32..4 {
+            // The dots run on, nearer and nearer to the throw.
+            let far = start + i * 6 + (if is_calm { 0 } else { (game.age / 3 % 6).to_i32() })
+            screen.rect(if i < 2 { kit.BONE } else { kit.PEACH }, x + cell.aside * far / 1024 - 1, y + along * far - 1, 2, 2)
+        }
+    } else if !is_calm {
+        for i in 1i32..=3 {
+            let far = i * 4 + 1
+            let size = 5 - i
+            screen.rect(if i < 3 { kit.RED } else { kit.MAROON }, x - cell.aside * far / 1024 - size / 2, y - along * far - size / 2, size, size)
+        }
+    }
+    screen.picture(CELL, x - 4, y - 4)
+}
+
+/// One drop for each point that it takes to win, in front of the player. The ones that are won are full.
+priv fn Game.draw_points(game: Game, side: u64, is_calm: bool, mut screen: kit.Screen) {
+    let has_just_won = game.phase is .Missed | .Ending && game.loser != side
+    for i in 0..WINNING {
+        let x = MIDDLE_X - 28 + i.to_i32() * 8 + 1
+        let is_new = has_just_won && i + 1 == game.points[side] && !is_calm && game.time / 6 % 2 == 0
+        if i < game.points[side] && !is_new { screen.picture(kit.SPARE, x, 181) } else { screen.shape(kit.SPARE, x, 181, kit.DUSK) }
+    }
+}
+
+// The menu's picture: the cell flies around the heart, and once in each round the heart throws it back.
+
+/// Where the cell turns: the step, and the place.
+priv const COVER_CELL: [(i32, i32, i32); 7] = [
+    (0, 30, 80), (48, 50, 16), (96, 118, 80)
+    // Here the heart beats.
+    (120, 90, 60)
+    (138, 121, 80), (186, 98, 16), (240, 30, 80)
+]
+/// Where each paddle has to be for that: the step, and the place.
+priv const COVER_BOTTOM: [(i32, i32); 4] = [(0, 30), (96, 118), (138, 121), (240, 30)]
+priv const COVER_TOP: [(i32, i32); 4] = [(-54, 98), (48, 50), (186, 98), (288, 50)]
+priv const COVER_STEPS: i32 = 240
+priv const COVER_BEAT: i32 = 40
+
+/// Where the cell is in the menu's picture.
+priv fn cover_place(time: i32) -> (i32, i32) {
+    let at: u64 = 0
+    while COVER_CELL[at + 1].0 <= time { at += 1 }
+    let (start, x, y) = COVER_CELL[at]
+    let (end, next_x, next_y) = COVER_CELL[at + 1]
+    (x + (next_x - x) * (time - start) / (end - start), y + (next_y - y) * (time - start) / (end - start))
+}
+
+/// Where a paddle is in the menu's picture. It gets there a little before the cell.
+priv fn cover_paddle(stops: [(i32, i32); 4], time: i32) -> i32 {
+    let at: u64 = 0
+    while stops[at + 1].0 <= time { at += 1 }
+    let (start, x) = stops[at]
+    let (end, next_x) = stops[at + 1]
+    x + (next_x - x) * std.num.min((time - start) * 4 / 3, end - start) / (end - start)
+}
+
+priv fn draw_cover(tick: u32, mut screen: kit.Screen) {
+    let time = (tick % COVER_STEPS.to_u32()).to_i32()
+    screen.clear(kit.INK)
+    screen.flow(tick, 0, 0, kit.WIDTH, 96)
+    let beat = (time % COVER_BEAT).to_u32()
+    let (x, y) = cover_place(time)
+    draw_heart_at(MIDDLE_X, 48, width_after(beat), 2, std.num.clamp((x - MIDDLE_X) / 12, -1, 1), beat < SWELL_STEPS, mut screen)
+    screen.picture(WARM_PLASTER, cover_paddle(COVER_BOTTOM, time) - PADDLE_HALF, 84)
+    screen.picture_flipped(COOL_PLASTER, cover_paddle(COVER_TOP, time) - PADDLE_HALF, 6, .UpsideDown)
+    for i in 1i32..=3 {
+        let (old_x, old_y) = cover_place((time + COVER_STEPS - i * 3) % COVER_STEPS)
+        let size = 5 - i
+        screen.rect(if i < 3 { kit.RED } else { kit.MAROON }, old_x - size / 2, old_y - size / 2, size, size)
+    }
+    screen.picture(CELL, x - 4, y - 4)
+}

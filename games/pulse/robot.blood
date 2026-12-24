@@ -1,0 +1,35 @@
+/// Robots for both paddles. They play for tests and measurements.
+///
+/// They work out where the cell comes down, and meet it with another part of the paddle each time. When
+/// the heart is wild, they get it wrong now and then, so that every game ends. They use the keys in every
+/// other round, and a finger in the ones between.
+namespace pulse
+
+/// The buttons to hold in the next step.
+priv fn robot_buttons(game: Game) -> u8 {
+    if uses_finger(game) { return 0 }
+    let first = push_to(robot_way(game, BOTTOM), kit.LEFT, kit.RIGHT)
+    if game.is_for_two { first | push_to(robot_way(game, TOP), kit.SECOND_LEFT, kit.SECOND_RIGHT) } else { first }
+}
+
+priv fn push_to(way: i32, left: u8, right: u8) -> u8 {
+    if way.abs() < 2 * PIXEL { 0 } else if way < 0 { left } else { right }
+}
+
+/// How far a finger drags in the next step.
+priv fn robot_drag(game: Game, side: u64) -> i8 {
+    if !uses_finger(game) || (side == TOP && !game.is_for_two) { return 0 }
+    std.num.clamp(robot_way(game, side) / PIXEL, -6, 6).to_i8()
+}
+
+priv fn uses_finger(game: Game) -> bool { game.rounds % 2 == 1 }
+
+/// How far the paddle on this side has to go.
+priv fn robot_way(game: Game, side: u64) -> i32 {
+    let is_coming = game.cell.is_down == (side == BOTTOM) && !(game.phase is .Missed)
+    if !is_coming { return MIDDLE_X * PIXEL - game.paddles[side] }
+    let turn = game.touches * 7 + game.rounds * 5 + side.to_u32() * 3
+    let offset = (turn % 21).to_i32() - 10
+    if game.touches > 20 && turn % 5 == 0 { offset = 26 }
+    keep_inside(game.landing() + offset * PIXEL) - game.paddles[side]
+}

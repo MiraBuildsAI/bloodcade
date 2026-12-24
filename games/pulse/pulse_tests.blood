@@ -1,0 +1,225 @@
+/// Pulse as the kit and the page use it: drawing, words, sounds and replays.
+namespace pulse
+
+priv const VIEW: kit.View = kit.View { best: 1234, is_calm: false }
+
+/// Lets the robots play for a while, for two when `is_for_two` says so. Then nobody does anything until
+/// it's over.
+priv fn play_robot(seed: u32, steps: u64, is_for_two: bool) -> kit.Round<Game> {
+    let round: kit.Round<Game> = kit.start_round(seed)
+    let random = std.rand.seeded(0)
+    if is_for_two { round.step(kit.SECOND_LANDS) }
+    for _ in 0..steps { round.step_robot(mut random) }
+    for _ in 0..60_000 { if !round.stage().is_over() { round.step(0) } }
+    assert round.stage().is_over() && round.game().is_for_two() == is_for_two
+    round
+}
+
+test "the same seed and input give the same game, and other seeds another one" {
+    for is_for_two in [false, true] {
+        let first = play_robot(5, 3000, is_for_two)
+        assert first.hash() == play_robot(5, 3000, is_for_two).hash()
+        assert first.hash() != play_robot(6, 3000, is_for_two).hash()
+    }
+}
+
+test "drawing never changes the game, and draws the same each time" {
+    for is_for_two in [false, true] {
+        let round: kit.Round<Game> = kit.start_round(9)
+        let random = std.rand.seeded(0)
+        let screen = kit.Screen.new()
+        let other = kit.Screen.new()
+        other.clear(kit.GOLD)
+        if is_for_two { round.step(kit.SECOND_LANDS) }
+        for step in 0..60_000 {
+            if round.stage().is_over() { break }
+            round.step_robot(mut random)
+            if step % 7 != 0 && !(round.game().phase is .Ending) { continue }
+            let before = round.hash()
+            round.draw(VIEW, mut screen)
+            round.draw(VIEW, mut other)
+            assert screen.hash() == other.hash()
+            round.draw(kit.View { best: 0, is_calm: true }, mut other)
+            assert round.hash() == before
+        }
+        assert round.stage().is_over()
+    }
+}
+
+/// The screen turned around, as whoever sits at the top sees it.
+priv fn turn_around(screen: kit.Screen) -> kit.Screen {
+    let turned = kit.Screen.new()
+    for y in 0..kit.HEIGHT { for x in 0..kit.WIDTH {
+        turned.dot(screen.color_at(kit.WIDTH - 1 - x, kit.HEIGHT - 1 - y), x, y)
+    } }
+    turned
+}
+
+/// Whether this text can be read somewhere on the lower half of the screen, in this color.
+priv fn can_read(screen: kit.Screen, text: str, color: u8) -> bool {
+    let sample = kit.Screen.new()
+    sample.text(text, 0, 0, color)
+    let width = kit.text_width(text)
+    // In the middle, or one pixel beside it.
+    let left = (kit.WIDTH - width) / 2
+    for y in 96..kit.HEIGHT - kit.TEXT_HEIGHT { for x in left..=left + 1 {
+        let differences: u32 = 0
+        for row in 0..kit.TEXT_HEIGHT { for column in 0..width {
+            if (screen.color_at(x + column, y + row) == color) != (sample.color_at(column, row) == color) { differences += 1 }
+        } }
+        if differences == 0 { return true }
+    } }
+    false
+}
+
+test "everybody can read their words the right way up" {
+    let screen = kit.Screen.new()
+    let stage = kit.Stage.new(1)
+    let game = new_game(1)
+    let calm = kit.View { best: 0, is_calm: true }
+    draw_game(game, stage, calm, mut screen)
+    let seen = turn_around(screen)
+    for text in ["TOUCH HERE", "OR PRESS A OR D", "TO PLAY TOO"] {
+        assert can_read(seen, text, kit.GOLD) && !can_read(screen, text, kit.GOLD)
+    }
+    game.is_for_two = true
+    screen.clear(kit.INK)
+    draw_game(game, stage, calm, mut screen)
+    assert can_read(screen, "FIRST TO 7", kit.GOLD) && can_read(turn_around(screen), "FIRST TO 7", kit.GOLD)
+    game.phase = .Ending
+    game.points = [3, 7]
+    screen.clear(kit.INK)
+    draw_game(game, stage, calm, mut screen)
+    assert can_read(screen, "YOU LOSE", kit.BONE) && can_read(turn_around(screen), "YOU WIN!", kit.BONE)
+    assert !can_read(screen, "YOU WIN!", kit.BONE) && !can_read(turn_around(screen), "YOU LOSE", kit.BONE)
+    // Alone it's only for the one at the bottom.
+    game.is_for_two = false
+    game.time = 40
+    screen.clear(kit.INK)
+    draw_game(game, stage, calm, mut screen)
+    assert can_read(screen, "FLATLINE", kit.BONE) && !can_read(turn_around(screen), "FLATLINE", kit.BONE)
+    // The page's own words come next, so these go.
+    game.time = ENDING_STEPS
+    screen.clear(kit.INK)
+    draw_game(game, stage, calm, mut screen)
+    assert !can_read(screen, "FLATLINE", kit.BONE)
+}
+
+test "both players see the same: their own paddle and drops below, the other ones above" {
+    for mine in [BOTTOM, TOP] {
+        let game = new_game(1)
+        game.is_for_two = true
+        game.phase = .Missed
+        game.points[mine] = 2
+        game.points[1 - mine] = 5
+        game.paddles[mine] = (if mine == BOTTOM { 40 } else { kit.WIDTH - 40 }) * PIXEL
+        let screen = kit.Screen.new()
+        draw_game(game, kit.Stage.new(1), kit.View { best: 0, is_calm: true }, mut screen)
+        let seen = if mine == BOTTOM { move screen } else { turn_around(screen) }
+        // The middle of the plaster is white, and the drops that are won are red.
+        assert seen.color_at(40, MIDDLE_Y + PADDLE_FAR + 2) == kit.BONE && seen.color_at(60, MIDDLE_Y + PADDLE_FAR + 2) != kit.BONE
+        assert drops_in(seen, 178, 190) == 2 && drops_in(seen, 2, 14) == 5
+    }
+}
+
+/// How many full drops are between two rows.
+priv fn drops_in(screen: kit.Screen, top: i32, bottom: i32) -> u32 {
+    let count: u32 = 0
+    for y in top..bottom { for x in 20..kit.WIDTH - 20 { if screen.color_at(x, y) == kit.CORAL { count += 1 } } }
+    // Each one has two light pixels.
+    count / 2
+}
+
+test "the replay of a game gives its score, for one and for two" {
+    for i in 0..8 {
+        for is_for_two in [false, true] {
+            let round = play_robot(i.to_u32(), 300 + i * 1500, is_for_two)
+            let .Some(replay) = round.to_replay() else { fail NotFound {} }
+            assert kit.check_replay<Game>(kit.read_replay(replay.to_str())?)? == round.stage().score
+            assert round.second_score().is_some() == is_for_two
+        }
+    }
+}
+
+/// When this fails, old replays no longer work. If that is meant, raise `About.version` and put the
+/// new texts and numbers here.
+test "replays from the first version still give the same games, alone and for two" {
+    let alone = play_again("bloodcade.pulse.1.00000066.2737.CSz4BL7WqDDK6SiD6UyDzDzD2JB-uBLOLOLOLOLOLOLOLOD2UMOMOMOMOMOMOMOMOC-TLOLOLOLOLOLOLOLOFmTMOMOMOMOMOMOMOMOGuSMOC-KMOMOMOMOMOMOMOGmJLOLOLOLOLOLOLOLOF-PLODmRMOCrhCrC6TqCiHyDDLjHzDyDiD7HjDqOyBrPrB.Q8xhOX")?
+    assert alone.stage().score == 640 && alone.second_score().is_none()
+    assert alone.hash() == 6_674_756_591_501_462_533
+    let for_two = play_again("bloodcade.pulse.1.00000067.7178.AISiCp2BLjCxBoTLwDb5RKhCqCgRLgCrBpRKqDZ4PKaoDpPLbhD4OL4DT4NKwB6CpNLxBrBpDKxBqB4HLoBjCoMKQ6CxDLJjDpHKxCa4KLjCQ5DK6BgCBIwGK4DBJC5ILhEDIKiCgCxGL7BJgCKqBQ4ILrB4ChHK6CpB5GLhCbgBKgCqBgHLgDL-ICHiDPiDPiDPiDPiDPiCvLyCuiBMHqCOMOMOMOMOCuVLHiDOLOLOLOLvHS2NMH6COMHKOMOMOImULHiDOLHiDOLHiDOLHiDOHHiDPiDPiDPiDPiCuSMH6COMH6COMH6COMH6COMH6COMH6COMH6COMH6COGH6B2RLHiDOLHiDOLHiDOLHiDOLHiDOLHiDOLHiDOLHiDOFHiCmRIH6CP6CP6CP6CP6CP6CP6CP6CP6B2QHH6CP6CP6CPKuRMHiDOMHiDOMHiDOMHSOMOMOMOMOG2PLHiDOLHiCOLOLOLOLOLOLOFmPLH6COLH6BOLOLOLOBuPMH6COMHaOMOMOMmPMHiDOIHiBuFLHKOF2KLHSOLOLOLOLOLOJmNMHiDOMHiBOMOMOMOMOI-MMH6COMHaOMOMOMOMOMOGmMLHiDOLHiDOLHiDOLHiBOLOLOLODXSuLMH6COMH6COEH6CPqB2MLHiDOLHiDODHiDPiDPiDPiDPiDPiDPiCmLLH6CP6CP6CP6CP6CP6CP6CP6CP6B-KKHyCgOY5L5BogBKKoBoULLwDpRLbhDxQKShC4ELwCrB4GKoByChELpBjCpHKqDZgML6DDIC4LKgDapCLhDLpHKZyC4KKQKgNLb4ChKK6B5B4JL4BDpLK5BChLL7BpCwILgELiIqEjIzChDKqC5BwGKaoDjCrExGKhCiCwGL4BrCwGKwCyBZLxCzBoGKgDiBxChC5IL5BL4BKI6BpIJC6BuKMHSOM.YAZKs0")?
+    assert for_two.stage().score == 6 && for_two.second_score() == .Some(WINNING)
+    assert for_two.hash() == 1_547_013_864_076_564_084
+}
+
+priv fn play_again(text: str) -> kit.Round<Game> fails { kit.ReplayError } {
+    let replay = kit.read_replay(text)?
+    let round: kit.Round<Game> = kit.start_round(replay.seed)
+    let reader = kit.ReplayReader.new()
+    for _ in 0..replay.steps {
+        let held = reader.take_step(replay)
+        round.step(held, reader.drag(), .None, reader.second_drag())
+    }
+    assert round.stage().is_over()
+    round
+}
+
+test "a long replay of two fingers that never rest still fits" {
+    let round = play_robot(3, 40_000, true)
+    let .Some(replay) = round.to_replay() else { fail NotFound {} }
+    assert replay.steps > 10_000 && replay.to_str().len() * 4 < kit.MAX_REPLAY_TEXT
+}
+
+test "the picture for the menu moves, and can be drawn at any time" {
+    let screen = kit.Screen.new()
+    draw_cover(0, mut screen)
+    let first = screen.hash()
+    draw_cover(9, mut screen)
+    assert screen.hash() != first
+    for i in 0..700 { draw_cover(i.to_u32() * 7, mut screen) }
+    draw_cover(std.u32.MAX, mut screen)
+    draw_cover(0, mut screen)
+    assert screen.hash() == first
+}
+
+test "in the menu the paddles are where the cell turns" {
+    for (step, x, y) in COVER_CELL {
+        if y != 80 && y != 16 { continue }
+        let paddle = cover_paddle(if y == 80 { COVER_BOTTOM } else { COVER_TOP }, step % COVER_STEPS)
+        assert cover_place(step % COVER_STEPS) == (x, y) && paddle == x
+    }
+    // And they get there without a jump.
+    for stops in [COVER_BOTTOM, COVER_TOP] {
+        for time in 0..COVER_STEPS {
+            let way = cover_paddle(stops, (time + 1) % COVER_STEPS) - cover_paddle(stops, time)
+            assert way.abs() <= 3
+        }
+    }
+}
+
+test "every sound can be heard, is short, and never too loud" {
+    let sounds = game_sounds()
+    assert sounds.len() == (SOUND_END + 1).to_u64()
+    let music = kit.game_music<Game>()
+    sounds.push(music)
+    for i in 0..sounds.len() {
+        let tune: view kit.Tune = sounds[i]
+        let samples: Vec<f32> = Vec.filled(tune.sample_count(false), 0.0)
+        let player = kit.TunePlayer.new()
+        player.fill(tune, mut samples)
+        let loudest: f32 = 0.0
+        for sample in samples { loudest = std.num.max(loudest, sample.abs()) }
+        assert loudest > 0.02 && loudest <= 1.0
+        assert i + 1 == sounds.len() || samples.len() < (kit.SAMPLE_RATE * 2).to_u64()
+    }
+}
+
+test "a beat is over before the next one, however fast the heart is" {
+    let sounds = game_sounds()
+    for pace in 0..5 {
+        let beat: view kit.Tune = sounds[pace]
+        let steps = beat.sample_count(false) * 60 / kit.SAMPLE_RATE.to_u64()
+        // The touches at which this pace begins, and four more.
+        assert steps <= (CALM_BEAT - std.num.min(pace.to_u32() * 4 + 3, MOST_TOUCHES) * TOUCH_BEAT).to_u64()
+    }
+}

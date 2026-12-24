@@ -1,0 +1,33 @@
+/// Pulse: two paddles, a ball and a beating heart, for one or two players. This is the whole of it as the
+/// kit sees it; the rules are in `rules.blood`.
+namespace pulse
+
+impl kit.Game for Game {
+    fn about() -> kit.About {
+        kit.About {
+            id: "pulse"
+            title: "Pulse"
+            summary: "Two paddles, and a heart that throws the ball. For one or two."
+            help: "Don't let the cell past you. The nearer to an end your paddle meets it, the further aside it flies. A beating heart throws it away. For two: before the first cell comes, touch the upper half, or press A or D."
+            version: 1
+            buttons: kit.LEFT | kit.RIGHT
+            main: 0
+            has_drag: true
+            has_second: true
+            keys: "Left and right move, A and D for a second player"
+        }
+    }
+    fn sounds() -> Vec<kit.Tune> { game_sounds() }
+    fn music() -> kit.Tune { MUSIC.clone() }
+    fn start(seed: u32) -> Game { new_game(seed) }
+    fn step(mut game: Game, input: kit.Input, mut stage: kit.Stage) { game.advance(input, mut stage) }
+    fn draw(game: Game, stage: kit.Stage, view: kit.View, mut screen: kit.Screen) {
+        draw_game(game, stage, view, mut screen)
+    }
+    fn draw_cover(tick: u32, mut screen: kit.Screen) { draw_cover(tick, mut screen) }
+    fn add_to_hash(game: Game, mut hash: kit.Hash) { add_state(game, mut hash) }
+    fn robot(game: Game, mut random: std.rand.Rng) -> u8 { robot_buttons(game) }
+    fn robot_drag(game: Game) -> i8 { robot_drag(game, BOTTOM) }
+    fn robot_second_drag(game: Game) -> i8 { robot_drag(game, TOP) }
+    fn second_score(game: Game) -> Option<u32> { if game.is_for_two { .Some(game.points[TOP]) } else { .None } }
+}

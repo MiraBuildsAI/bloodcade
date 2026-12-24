@@ -1,0 +1,455 @@
+/// The rules of Pulse.
+///
+/// Two paddles keep a blood cell flying between them, one at the bottom and one at the top. Where the
+/// cell meets a paddle decides where it goes: from the middle almost straight on, from an end far
+/// aside. Whoever lets it past loses the point.
+///
+/// Our own twist is the heart in the middle. It beats a little faster after every touch of a paddle.
+/// While it rests, the cell flies over it. When it beats, it swells for a moment, grips a cell that
+/// touches it, and throws it away from its middle, a bit faster than before. After each point
+/// everything is calm again.
+///
+/// Nobody can be too slow for a throw: from the moment the heart grips the cell, everybody sees where it
+/// will go, and it takes at least `FAIR_STEPS` until it's at a paddle. The same goes for every cell that
+/// the other paddle sends.
+///
+/// One player has three drops and plays against the computer at the top, which is clumsy and gets better
+/// with each point it loses. Two players play for seven points.
+///
+/// Everything is counted in whole numbers, 256 to a pixel. The cell always gets as far up or down in a
+/// step as its speed says, and how much it goes aside comes on top. So it can't fly between the walls for
+/// ever, and it always reaches a paddle.
+namespace pulse
+
+/// One pixel.
+pub const PIXEL: i32 = 256
+
+/// The walls, and the middle of the heart, in pixels of the screen.
+pub const LEFT: i32 = kit.VESSEL_LEFT
+pub const RIGHT: i32 = kit.VESSEL_RIGHT
+pub const MIDDLE_X: i32 = 72
+pub const MIDDLE_Y: i32 = 96
+
+/// Half of the cell's width and height.
+priv const HALF: i32 = 3 * PIXEL
+/// How far from the middle the paddles are, with the side that meets the cell, and how thick they are.
+pub const PADDLE_FAR: i32 = 70
+pub const PADDLE_THICK: i32 = 6
+/// Half of a paddle's width.
+pub const PADDLE_HALF: i32 = 14
+priv const REACH: i32 = PADDLE_HALF * PIXEL
+/// How far from the middle the cell is when it meets a paddle, and when it's lost.
+priv const MEET: i32 = PADDLE_FAR * PIXEL - HALF
+priv const LOST: i32 = 84 * PIXEL
+
+/// How far aside the cell goes for each step up or down, at least and at most, in 1024ths.
+priv const LEAST_ASIDE: i32 = 100
+priv const MOST_ASIDE: i32 = 1100
+
+/// How far the cell flies up or down in a step: at first, how much more after each point, how often that
+/// counts, how much more after a paddle and after the heart, and at most.
+priv const FIRST_SPEED: i32 = 360
+priv const ROUND_SPEED: i32 = 10
+priv const MOST_ROUNDS: u32 = 12
+priv const TOUCH_SPEED: i32 = 14
+priv const THROW_SPEED: i32 = 32
+priv const TOP_SPEED: i32 = 800
+
+/// How many steps there are from one beat to the next: when it's calm, how many less after each touch,
+/// and how many touches count.
+pub const CALM_BEAT: u32 = 60
+priv const TOUCH_BEAT: u32 = 2
+priv const MOST_TOUCHES: u32 = 18
+/// How long the heart is swollen in each beat, and how big it is then.
+pub const SWELL_STEPS: u32 = 14
+pub const SWOLLEN: i32 = 17
+/// The least steps from the moment the heart grips the cell until it's at a paddle: 0.7 seconds. That's
+/// 0.25 seconds for eyes and hand, and enough for the keys to push a paddle from one wall to the other.
+pub const FAIR_STEPS: u32 = 42
+/// It always holds the cell for so long.
+priv const LEAST_GRIP: u32 = 6
+
+/// How long the heart keeps the first cell, while a second player can join, and each later one.
+pub const READY_STEPS: u32 = 180
+pub const SERVE_STEPS: u32 = 90
+/// How long nothing happens after a lost cell, and at the end of a game for one and for two.
+priv const MISSED_STEPS: u32 = 50
+priv const ENDING_STEPS: u32 = 70
+priv const LONG_ENDING: u32 = 150
+
+pub const FIRST_DROPS: u32 = 3
+/// Two players play until one has so many points.
+pub const WINNING: u32 = 7
+/// For a touch and for a point against the computer, times `Game.pace`.
+pub const TOUCH_POINTS: u32 = 10
+pub const WIN_POINTS: u32 = 100
+
+/// The places of the sounds in `Game.sounds`. There is a beat for each pace, and a touch for each paddle.
+priv const SOUND_BEAT: u32 = 0
+priv const SOUND_TOUCH: u32 = 5
+priv const SOUND_WALL: u32 = 7
+priv const SOUND_GRIP: u32 = 8
+priv const SOUND_THROW: u32 = 9
+priv const SOUND_WON: u32 = 10
+priv const SOUND_LOST: u32 = 11
+priv const SOUND_JOIN: u32 = 12
+priv const SOUND_END: u32 = 13
+
+/// The two sides of the screen, and the places of their players in every list.
+pub const BOTTOM: u64 = 0
+pub const TOP: u64 = 1
+
+@derive(Copy, Eq, Show)
+pub enum Phase {
+    /// The heart still has the first cell, and a second player can join.
+    Ready
+    Playing
+    /// A cell has just got past a paddle.
+    Missed
+    Ending
+}
+
+/// The cell that flies. `x`, `y` is its middle.
+@derive(Copy, Eq, Show)
+pub struct Cell {
+    pub x: i32
+    pub y: i32
+    /// How far it goes to the right for each step up or down, in 1024ths, and below 0 to the left.
+    pub aside: i32
+    pub is_down: bool
+    pub speed: i32
+}
+
+/// How the computer plays.
+@derive(Copy)
+priv struct Computer {
+    /// Points that it has lost.
+    lost: u32
+    /// Steps until it notices where the cell goes now.
+    wait: u32
+    /// How far beside the right place it goes.
+    error: i32
+}
+
+pub struct Game {
+    priv phase: Phase
+    /// Steps since the phase began.
+    priv time: u32
+    priv is_for_two: bool
+
+    priv cell: Cell
+    /// For how many more steps the heart holds the cell, or 0 while it flies.
+    priv grip: u32
+    /// Whether the heart has had the cell since the last touch of a paddle. It doesn't grip it twice.
+    priv is_thrown: bool
+    /// Touches of both paddles since the last point.
+    priv touches: u32
+    /// Steps since the heart began to beat the last time.
+    priv beat: u32
+
+    /// The middle of each paddle.
+    priv paddles: [i32; 2]
+    priv pushes: [kit.Push; 2]
+    priv computer: Computer
+    /// The points in a game for two.
+    priv points: [u32; 2]
+    /// The drops that are left in a game for one, with the one that is played.
+    priv drops: u32
+    /// Points played so far, whoever won them.
+    priv rounds: u32
+    /// Who lost the last point. The next cell goes there.
+    priv loser: u64
+
+    /// Steps since the start, and since each paddle touched the cell, for things that move by themselves.
+    priv age: u32
+    priv since_touch: [u32; 2]
+    priv random: std.rand.Rng
+}
+
+pub fn new_game(seed: u32) -> Game {
+    let game = Game {
+        phase: .Ready
+        time: 0
+        is_for_two: false
+        cell: Cell { x: MIDDLE_X * PIXEL, y: MIDDLE_Y * PIXEL, aside: LEAST_ASIDE, is_down: true, speed: FIRST_SPEED }
+        grip: 0
+        is_thrown: true
+        touches: 0
+        beat: 0
+        paddles: [MIDDLE_X * PIXEL; 2]
+        pushes: [kit.Push.new(); 2]
+        computer: Computer { lost: 0, wait: 0, error: 0 }
+        points: [0; 2]
+        drops: FIRST_DROPS
+        rounds: 0
+        loser: BOTTOM
+        age: 0
+        since_touch: [100; 2]
+        random: std.rand.seeded(seed.to_u64())
+    }
+    game.serve(READY_STEPS)
+    game
+}
+
+pub fn Game.phase(game: Game) -> Phase { game.phase }
+
+pub fn Game.is_for_two(game: Game) -> bool { game.is_for_two }
+
+pub fn Game.cell(game: Game) -> Cell { game.cell }
+
+/// For how many more steps the heart holds the cell, or 0 while it flies.
+pub fn Game.grip(game: Game) -> u32 { game.grip }
+
+/// The middle of the paddle at the `BOTTOM` or the `TOP`.
+pub fn Game.paddle(game: Game, side: u64) -> i32 { game.paddles[side] }
+
+/// The points of a player in a game for two.
+pub fn Game.points(game: Game, side: u64) -> u32 { game.points[side] }
+
+/// Touches of both paddles since the last point.
+pub fn Game.touches(game: Game) -> u32 { game.touches }
+
+/// Points that the computer has lost.
+pub fn Game.level(game: Game) -> u32 { game.computer.lost }
+
+/// How many steps there are from one beat to the next.
+pub fn Game.beat_steps(game: Game) -> u32 { CALM_BEAT - std.num.min(game.touches, MOST_TOUCHES) * TOUCH_BEAT }
+
+/// How fast the heart is, from 1 to 5. The points are worth so many times as much.
+pub fn Game.pace(game: Game) -> u32 { 1 + std.num.min(game.touches, MOST_TOUCHES) / 4 }
+
+/// Gives the heart a new cell, for the one who lost the last point. The first one flies almost straight,
+/// to where the paddle already is. The later ones go further aside.
+priv fn Game.serve(mut game: Game, grip: u32) {
+    let rounds = std.num.min(game.rounds, MOST_ROUNDS).to_i32()
+    let further = std.num.min(rounds * 80, 500)
+    let aside = LEAST_ASIDE + game.random.below(further.to_u64() + 1).to_i32()
+    game.cell = Cell {
+        x: MIDDLE_X * PIXEL
+        y: MIDDLE_Y * PIXEL
+        aside: if game.random.below(2) == 0 { aside } else { 0 - aside }
+        is_down: game.loser == BOTTOM
+        speed: FIRST_SPEED + rounds * ROUND_SPEED
+    }
+    game.grip = grip
+    game.is_thrown = true
+    surprise_computer(mut game)
+}
+
+/// Moves on by one step.
+pub fn Game.advance(mut game: Game, input: kit.Input, mut stage: kit.Stage) {
+    game.age += 1
+    game.time += 1
+    for since in mut game.since_touch { since += 1 }
+    if game.phase is .Ending {
+        if has_ended(game) { stage.finish(game.points[BOTTOM] > game.points[TOP]) }
+        return
+    }
+    let second = input.second()
+    if game.phase is .Ready && !game.is_for_two && (second.held != 0 || input.is_pressed(kit.SECOND_LANDS)) {
+        // They get as much time as the first player had.
+        game.is_for_two = true
+        game.grip = READY_STEPS
+        stage.play(SOUND_JOIN)
+    }
+    let before = game.paddles
+    game.move_paddle(BOTTOM, input)
+    if game.is_for_two { game.move_paddle(TOP, second) } else { game.move_computer() }
+    if game.phase is .Missed {
+        if game.time >= MISSED_STEPS {
+            game.phase = .Playing
+            game.time = 0
+            game.serve(SERVE_STEPS)
+        }
+    } else if game.grip == 0 {
+        game.fly(before, mut stage)
+    } else {
+        game.grip -= 1
+        if game.grip == 0 { game.let_go(mut stage) }
+    }
+    advance_heart(mut game, mut stage)
+}
+
+/// The heart throws the cell. That is a beat of its own.
+priv fn Game.let_go(mut game: Game, mut stage: kit.Stage) {
+    game.beat = 0
+    stage.play(SOUND_THROW)
+    if game.phase is .Ready {
+        game.phase = .Playing
+        game.time = 0
+    }
+}
+
+/// Whether everybody has had time to see how it ended.
+priv fn has_ended(game: Game) -> bool {
+    game.phase is .Ending && game.time >= (if game.is_for_two { LONG_ENDING } else { ENDING_STEPS })
+}
+
+/// The keys push a paddle, faster the longer they are held. A finger drags it along.
+priv fn Game.move_paddle(mut game: Game, side: u64, input: kit.Input) {
+    game.paddles[side] = keep_inside(game.paddles[side] + game.pushes[side].take_step(input) + input.drag.to_i32() * PIXEL)
+}
+
+priv fn keep_inside(paddle: i32) -> i32 { std.num.clamp(paddle, LEFT * PIXEL + REACH, RIGHT * PIXEL - REACH) }
+
+/// The cell goes somewhere new. The computer needs a moment to see it, and then it goes to about the
+/// right place, or now and then to a wrong one. Each point that it has lost makes it better.
+priv fn surprise_computer(mut game: Game) {
+    let lost = std.num.min(game.computer.lost, 12)
+    let error = if game.random.below(3 + lost.to_u64()) == 0 { 20 + game.random.below(14).to_i32() } else { game.random.below(11).to_i32() }
+    game.computer.error = (if game.random.below(2) == 0 { error } else { 0 - error }) * PIXEL
+    game.computer.wait = 24 - lost
+}
+
+/// Moves the computer's paddle: to where the cell comes, or slowly back to the middle.
+priv fn Game.move_computer(mut game: Game) {
+    let paddle = game.paddles[TOP]
+    let speed = 200 + std.num.min(game.computer.lost, 14).to_i32() * 40
+    let goal = MIDDLE_X * PIXEL
+    if game.computer.wait > 0 {
+        game.computer.wait -= 1
+        return
+    }
+    if !game.cell.is_down && !(game.phase is .Missed) { goal = game.landing() + game.computer.error }
+    else { speed /= 2 }
+    game.paddles[TOP] = keep_inside(paddle + std.num.clamp(goal - paddle, 0 - speed, speed))
+}
+
+/// Where the cell will meet the line of the paddle it flies to.
+pub fn Game.landing(game: Game) -> i32 {
+    let cell = game.cell
+    let way = MEET - depth_of(cell)
+    let (first, room) = (LEFT * PIXEL + HALF, (RIGHT - LEFT) * PIXEL - 2 * HALF)
+    // Every wall folds the way back.
+    let far = (cell.x - first + way * cell.aside / 1024 + 4 * room) % (2 * room)
+    first + (if far > room { 2 * room - far } else { far })
+}
+
+/// How far from the middle the cell is, on the side that it flies to.
+priv fn depth_of(cell: Cell) -> i32 {
+    if cell.is_down { cell.y - MIDDLE_Y * PIXEL } else { MIDDLE_Y * PIXEL - cell.y }
+}
+
+/// Lets the heart beat, and grip a cell that touches it then.
+priv fn advance_heart(mut game: Game, mut stage: kit.Stage) {
+    game.beat += 1
+    if game.beat >= game.beat_steps() {
+        game.beat = 0
+        stage.play(SOUND_BEAT + game.pace() - 1)
+    }
+    if game.beat >= SWELL_STEPS || game.grip > 0 || game.is_thrown || game.phase is .Missed { return }
+    let (across, along) = (game.cell.x - MIDDLE_X * PIXEL, game.cell.y - MIDDLE_Y * PIXEL)
+    let touching = SWOLLEN * PIXEL + HALF
+    if across * across + along * along > touching * touching { return }
+    // It goes away from the heart's middle. Right beside it, it keeps on up or down.
+    if along.abs() >= PIXEL { game.cell.is_down = along > 0 }
+    game.cell.aside = aside_of(across * 1024 / std.num.max(along.abs(), PIXEL), game.cell.aside)
+    game.cell.speed = std.num.min(game.cell.speed + THROW_SPEED, TOP_SPEED)
+    game.is_thrown = true
+    // The nearer the paddle and the faster the cell, the longer the heart holds it.
+    let flight = ((MEET - depth_of(game.cell)) / game.cell.speed).to_u32()
+    game.grip = if flight + LEAST_GRIP >= FAIR_STEPS { LEAST_GRIP } else { FAIR_STEPS - flight }
+    surprise_computer(mut game)
+    stage.play(SOUND_GRIP)
+}
+
+/// Keeps a way aside between the least and the most. One that is 0 goes to the same side as `before`.
+priv fn aside_of(wanted: i32, before: i32) -> i32 {
+    let far = std.num.clamp(wanted.abs(), LEAST_ASIDE, MOST_ASIDE)
+    if wanted < 0 || (wanted == 0 && before < 0) { 0 - far } else { far }
+}
+
+/// Moves the cell for one step. `before` is where the paddles were at its start.
+priv fn Game.fly(mut game: Game, before: [i32; 2], mut stage: kit.Stage) {
+    let cell = game.cell
+    cell.x += cell.speed * cell.aside / 1024
+    let (first, last) = (LEFT * PIXEL + HALF, RIGHT * PIXEL - HALF)
+    if cell.x < first || cell.x > last {
+        cell.x = 2 * (if cell.x < first { first } else { last }) - cell.x
+        cell.aside = 0 - cell.aside
+        stage.play(SOUND_WALL)
+    }
+    cell.y += if cell.is_down { cell.speed } else { 0 - cell.speed }
+    game.cell = cell
+    let side = if cell.is_down { BOTTOM } else { TOP }
+    let depth = depth_of(cell)
+    if depth >= LOST {
+        game.miss(side, mut stage)
+        return
+    }
+    // A paddle that comes from the side still saves a cell beside it.
+    if depth < MEET || depth - HALF >= (PADDLE_FAR + PADDLE_THICK) * PIXEL { return }
+    let from = std.num.min(before[side], game.paddles[side]) - REACH
+    let to = std.num.max(before[side], game.paddles[side]) + REACH
+    if cell.x + HALF > from && cell.x - HALF < to { game.touch(side, mut stage) }
+}
+
+/// The cell meets a paddle, which sends it back. The further from the paddle's middle, the further it
+/// goes aside.
+priv fn Game.touch(mut game: Game, side: u64, mut stage: kit.Stage) {
+    let is_bottom = side == BOTTOM
+    let offset = game.cell.x - game.paddles[side]
+    game.cell.y = MIDDLE_Y * PIXEL + (if is_bottom { MEET } else { 0 - MEET })
+    game.cell.aside = aside_of(offset * MOST_ASIDE / (REACH + HALF), game.cell.aside)
+    game.cell.is_down = !is_bottom
+    game.cell.speed = std.num.min(game.cell.speed + TOUCH_SPEED, TOP_SPEED)
+    game.is_thrown = false
+    game.since_touch[side] = 0
+    stage.play(SOUND_TOUCH + side.to_u32())
+    if is_bottom && !game.is_for_two {
+        let points = TOUCH_POINTS * game.pace()
+        stage.score += points
+        stage.show_points(points, game.cell.x / PIXEL, MIDDLE_Y + PADDLE_FAR - 16)
+    }
+    game.touches += 1
+    surprise_computer(mut game)
+}
+
+/// The cell got past the paddle on this side.
+priv fn Game.miss(mut game: Game, side: u64, mut stage: kit.Stage) {
+    let x = game.cell.x / PIXEL
+    stage.burst(x, if side == BOTTOM { 184 } else { 8 }, kit.RED, 16)
+    let is_over = false
+    if game.is_for_two {
+        game.points[1 - side] += 1
+        stage.score = game.points[BOTTOM]
+        is_over = game.points[1 - side] == WINNING
+        stage.play(SOUND_WON)
+    } else if side == TOP {
+        let points = WIN_POINTS * game.pace()
+        stage.score += points
+        stage.show_points(points, x, 34)
+        stage.play(SOUND_WON)
+        game.computer.lost += 1
+    } else {
+        game.drops -= 1
+        is_over = game.drops == 0
+        stage.shake(14)
+        stage.play(SOUND_LOST)
+    }
+    if is_over { stage.play(SOUND_END) }
+    game.phase = if is_over { .Ending } else { .Missed }
+    game.time = 0
+    game.touches = 0
+    game.rounds += 1
+    game.loser = side
+}
+
+/// Adds everything that decides what happens next.
+priv fn add_state(game: Game, mut hash: kit.Hash) {
+    hash.add(match game.phase { .Ready => 0, .Playing => 1, .Missed => 2, .Ending => 3 })
+    hash.add(game.time.to_u64() << 32 | game.age.to_u64())
+    hash.add(game.cell.x.to_u32().to_u64() << 32 | game.cell.y.to_u32().to_u64())
+    hash.add(game.cell.aside.to_u32().to_u64() << 32 | game.cell.speed.to_u32().to_u64())
+    hash.add((if game.is_for_two { 1u64 } else { 0 }) | (if game.is_thrown { 2 } else { 0 }) | (if game.cell.is_down { 4 } else { 0 }) | game.loser << 3)
+    hash.add(game.grip.to_u64() << 32 | game.beat.to_u64())
+    hash.add(game.touches.to_u64() << 32 | game.rounds.to_u64())
+    for side in 0..2 {
+        hash.add(game.paddles[side].to_u32().to_u64() << 32 | game.pushes[side].speed.to_u32().to_u64())
+        hash.add(game.points[side].to_u64() << 32 | game.since_touch[side].to_u64())
+    }
+    hash.add(game.drops.to_u64() << 32 | game.computer.lost.to_u64())
+    hash.add(game.computer.wait.to_u64() << 32 | game.computer.error.to_u32().to_u64())
+    let random = game.random.clone()
+    hash.add(random.next())
+}

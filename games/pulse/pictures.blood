@@ -1,0 +1,71 @@
+/// Every picture in Pulse, as text. The letters are the colors in `kit/colors.blood`.
+namespace pulse
+
+/// The heart when it's swollen: calm, brisk and wild.
+priv const HEARTS: [kit.Picture; 3] = [
+    kit.picture(HEART_SHEET.replace("m", "d").replace("r", "m").replace("o", "r").replace("p", "o"))
+    kit.picture(HEART_SHEET)
+    kit.picture(HEART_SHEET.replace("o", "y").replace("r", "o").replace("m", "r"))
+]
+
+priv const HEART_SHEET: str = """
+    .....................................
+    .......rrrrrrr.........rrmmmmm.......
+    .....rrooooooorrr...rrrrrrrrrmmm.....
+    ....roooooooooomor.rorrrrrrrrrmmm....
+    ...roooooooooooooororrrrrrrrrrrmmm...
+    ..roooooooooooooooorrrrrrrrrrrrrmmm..
+    ..roooooppppoooooorrrrrrrrrrrrrrmmm..
+    ..rooooppppppoooorrrrrrrrrrrrrrrmmm..
+    .roooooppppppooorrrrrrrrrrrrrrrrrmmm.
+    .roooooooppoooorrrrrrrrrrrrrrrrrrmmm.
+    .roooooooooooorrrrrrrrrrrrrrrrrrrmmm.
+    .rooooooooooorrrrrrrrrrrrrrrrrrrrmmm.
+    .roooooooooorrrrrrrrrrrrrrrrrrrrrmmm.
+    .rooooooooorrrrrrrrrrrrrrrrrrrrrrmmm.
+    ..rooooooorrrrrrrrrrrrrrrrrrrrrrmmm..
+    ..roooooorrrrrrrrrrrrrrrrrrrrrrrmmm..
+    ..rmoooorrrrrrrrrrrrrrrrrrrrrrrrmmm..
+    ...rooorrrrrrrrrrrrrrrrrrrrrrrrmmm...
+    ...rmorrrrrrrrrrrrrrrrrrrrrrrrmmmm...
+    ....rmrrrrrrrrrrrrrrrrrrrrrrrrmmm....
+    ....mmmrrrrrrrrrrrrrrrrrrrrrrmmmm....
+    .....mmmrrrrrrrrrrrrrrrrrrrrmmmm.....
+    ......mmmrrrrrrrrrrrrrrrrrrmmmm......
+    .......mmmrrrrrrrrrrrrrrrrmmmm.......
+    ........mmmrrrrrrrrrrrrrrmmmm........
+    .........mmmmrrrrrrrrrrmmmmm.........
+    ..........mmmmrrrrrrrrmmmmm..........
+    ...........mmmmmrrrrmmmmmm...........
+    .............mmmmrrmmmmm.............
+    ..............mmmmmmmmm..............
+    ................mmmmm................
+    .................mmm.................
+    ..................m..................
+    """
+
+/// The cell that flies.
+priv const CELL: kit.Picture = kit.picture("""
+    ..wppp..
+    .wpoopo.
+    wporrooo
+    porrrroo
+    porrrroo
+    poorrooo
+    .ooooor.
+    ..ooor..
+    """)
+
+/// A paddle is a plaster, warm for the first player.
+priv const WARM_PLASTER: kit.Picture = kit.picture(PLASTER_SHEET)
+/// Blue for the one at the top.
+priv const COOL_PLASTER: kit.Picture = kit.picture(PLASTER_SHEET.replace("p", "b").replace("o", "d"))
+
+priv const PLASTER_SHEET: str = """
+    ..pppppppwwwwwwwwwwppppppp..
+    .pppopoppwwwwwwwwwwppopoppp.
+    ppppppppppwwwwwwwwpppppppppp
+    pppopopoppwwwwwwwwppopopoppp
+    .pppppppppwwwwwwwwppppppppp.
+    ..ooooooooooooooooooooooooo.
+    """
