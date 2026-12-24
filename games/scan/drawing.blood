@@ -9,6 +9,10 @@ priv const RING_STEPS: u32 = 5
 priv const COMING_STEPS: u32 = 9
 /// How long a number that has just reached 0 still shows it.
 priv const ZERO_STEPS: u32 = 30
+/// When a board is solved, white cells eat the rest one after the other: at most this many steps apart,
+/// and all of them in about this many.
+priv const REST_PACE: u32 = 10
+priv const REST_STEPS: u32 = 90
 priv const MOOD_STEPS: u32 = 60
 
 /// The colors of the numbers from 1 on, which only help. Every number has its own shape.
@@ -22,7 +26,7 @@ priv fn draw_game(game: Game, stage: kit.Stage, view: kit.View, mut screen: kit.
     screen.score_line(kit.SPARE, stage.score, view.best)
     screen.spares(game.spares)
     game.draw_strip(view.is_calm, mut screen)
-    if game.phase is .Cleared && game.time > game.wave_count * WAVE_STEPS {
+    if game.phase is .Cleared && game.time > game.wave_count * WAVE_STEPS && rest_left(game) == 0 {
         screen.sign(if game.is_last_board() { "CURED" } else { "ALL HEALTHY" }, 72, 82)
     }
     if game.phase is .Ending && game.time > 40 { screen.sign("INFECTED", 72, 82) }
@@ -33,9 +37,12 @@ priv fn Game.draw_strip(game: Game, is_calm: bool, mut screen: kit.Screen) {
     game.draw_hero(4, 168, is_calm, mut screen)
     screen.picture(VIRUS_ICON, 26, 167)
     screen.picture(WHITE_CELL_ICON, 60, 167)
-    let count = if game.phase is .Fresh { virus_count(game.board) } else { game.viruses.popcount().to_u32() }
+    // While the rest of a solved board gets eaten, both numbers go down together.
+    let rest = rest_left(game).popcount().to_u32()
+    let count = if game.phase is .Fresh { virus_count(game.board) } else { game.viruses.popcount().to_u32() + rest }
     screen.text("$count", 38, 168, kit.BONE)
-    screen.text("${game.white_cells}", 72, 168, if game.white_cells == 0 { kit.CORAL } else { kit.BONE })
+    let white_cells = if game.white_cells == 0 { 0 } else { game.white_cells + rest }
+    screen.text("$white_cells", 72, 168, if white_cells == 0 { kit.CORAL } else { kit.BONE })
     let number = "${game.board + 1}/$BOARD_COUNT"
     let left = kit.WIDTH - 4 - kit.text_width(number)
     screen.picture(BOARD_ICON, left - 12, 167)
@@ -43,6 +50,8 @@ priv fn Game.draw_strip(game: Game, is_calm: bool, mut screen: kit.Screen) {
     let is_first = game.board == 0
     if hint_of(game) is .Some((hint, cell)) {
         screen.text(hint_text(game, hint, cell), 26, 181, kit.GOLD)
+    } else if game.rest != 0 && game.time >= game.rest_start() {
+        screen.text("THE REST GETS EATEN", 26, 181, kit.GOLD)
     } else if game.hints.next > HINT_NUMBER && game.wave_count > 3 && game.chain_time < game.wave_count * WAVE_STEPS + 40 {
         let shown = std.num.min(game.chain_time / WAVE_STEPS + 1, game.wave_count)
         screen.text("CHAIN OF $shown", 26, 181, kit.GOLD)
@@ -95,9 +104,10 @@ priv fn Game.draw_board(game: Game, finger: Option<kit.Finger>, is_calm: bool, m
     let touched: Option<u64> = if finger is .Some(place) { cell_at(place.x, place.y) } else { .None }
     // A finger on a number shows which cells it means.
     let meant = if touched is .Some(cell) && game.open & only(cell) != 0 { around(only(cell)) } else { 0 }
+    let left = rest_left(game)
     for cell in 0..CELL_COUNT {
         let (x, y) = middle_of(cell)
-        game.draw_cell(cell, x, y, touched == .Some(cell), meant & only(cell) != 0, is_calm, mut screen)
+        game.draw_cell(cell, left, x, y, touched == .Some(cell), meant & only(cell) != 0, is_calm, mut screen)
     }
     if hint_of(game) is .Some((hint, about)) { game.draw_marks(hint, about, mut screen) }
     if game.has_cursor && game.phase is .Fresh | .Playing {
@@ -124,12 +134,32 @@ priv fn draw_number(number: u64, x: i32, y: i32, color: u8, mut screen: kit.Scre
     screen.text(text, x - kit.text_width(text) / 2, y - 3, color)
 }
 
-/// One cell around its middle.
-priv fn Game.draw_cell(game: Game, cell: u64, x: i32, y: i32, is_touched: bool, is_meant: bool, is_calm: bool, mut screen: kit.Screen) {
+/// From this step on, white cells eat what is left on a solved board.
+priv fn Game.rest_start(game: Game) -> u32 { game.wave_count * WAVE_STEPS + FLASH_STEPS.to_u32() }
+
+/// How long ago a white cell came to this one of the viruses that were left. Below 0 it hasn't yet.
+priv fn Game.since_rest(game: Game, cell: u64) -> i32 {
+    let before = (game.rest & (only(cell) - 1)).popcount().to_u32()
+    let pace = std.num.min(REST_STEPS / game.rest.popcount().to_u32(), REST_PACE)
+    game.time.to_i32() - (game.rest_start() + before * pace).to_i32()
+}
+
+/// The viruses of a solved board that still look uneaten.
+priv fn rest_left(game: Game) -> u64 {
+    let left: u64 = 0
+    for cell in 0..CELL_COUNT {
+        if game.rest & only(cell) != 0 && game.since_rest(cell) < COMING_STEPS.to_i32() { left |= only(cell) }
+    }
+    left
+}
+
+/// One cell around its middle. `left` are the viruses that a solved board still shows.
+priv fn Game.draw_cell(game: Game, cell: u64, left: u64, x: i32, y: i32, is_touched: bool, is_meant: bool, is_calm: bool, mut screen: kit.Screen) {
     let bit = only(cell)
-    if game.eaten & bit != 0 {
-        let is_new = game.last_gone == bit && game.chain_time < COMING_STEPS && !(game.phase is .Cleared)
-        let above: i32 = if is_new { (COMING_STEPS - game.chain_time).to_i32() * 2 } else { 0 }
+    let since = if game.rest & bit != 0 { game.since_rest(cell) } else if game.last_gone == bit { game.chain_time.to_i32() } else { 1000 }
+    if game.eaten & bit != 0 && since >= 0 {
+        let is_new = since < COMING_STEPS.to_i32()
+        let above: i32 = if is_new { (COMING_STEPS.to_i32() - since) * 2 } else { 0 }
         if is_new { screen.picture(VIRUS, x - 6, y - 6) }
         screen.picture(WHITE_CELL, x - 7, y - 6 - above)
         return
@@ -156,7 +186,7 @@ priv fn Game.draw_cell(game: Game, cell: u64, x: i32, y: i32, is_touched: bool, 
         return
     }
     draw_hollow(x, y, mut screen)
-    let count = (around(bit) & game.viruses).popcount()
+    let count = (around(bit) & (game.viruses | left)).popcount()
     let has_lost_one = game.last_gone & around(bit) != 0
     if count == 0 {
         // A number that has just reached 0 shows that before it goes.
@@ -256,7 +286,7 @@ priv fn draw_cover(tick: u32, mut screen: kit.Screen) {
     // The rows further down don't fit.
     for cell in 0..SIDE * 6 {
         let (x, y) = middle_of(cell)
-        game.draw_cell(cell, x, y, false, false, false, mut screen)
+        game.draw_cell(cell, 0, x, y, false, false, false, mut screen)
     }
     screen.shift(0, 0)
 }

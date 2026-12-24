@@ -191,3 +191,29 @@ test "a virus that is gone lowers a number, and a 0 opens what is around it" {
         assert hint_of(game).is_none()
     }
 }
+
+test "on a solved board the rest goes one after the other, before the board says that it's solved" {
+    for count in 1u64..=21 {
+        let viruses = (1u64 << count) - 1
+        let game = new_board(viruses, ~viruses & ~only(63))
+        let stage = kit.Stage.new(1)
+        tap(mut game, mut stage, 63, false)
+        assert game.phase is .Cleared && game.rest == viruses && rest_left(game) == viruses
+        let left = count
+        let steps: u32 = 0
+        while left > 0 {
+            game.advance(NO_INPUT, mut stage)
+            steps += 1
+            let now = rest_left(game).popcount()
+            assert game.phase is .Cleared && (now == left || now + 1 == left)
+            // The first ones go first.
+            assert rest_left(game) == viruses >> (count - now) << (count - now)
+            left = now
+        }
+        assert steps <= 5 + FLASH_STEPS.to_u32() + REST_STEPS + COMING_STEPS
+        // Most of the time is left for the sign.
+        assert steps * 2 < SHORTEST_CLEARED_STEPS + CLEARED_STEPS + 5
+        while game.phase is .Cleared { game.advance(NO_INPUT, mut stage) }
+        assert game.rest == 0
+    }
+}

@@ -111,6 +111,8 @@ pub struct Game {
     priv hints: Hints
     /// The virus that the last touch ate or opened, as a set.
     priv last_gone: u64
+    /// The viruses that white cells ate by themselves when the board was solved.
+    priv rest: u64
 }
 
 pub fn new_game(seed: u32) -> Game {
@@ -136,6 +138,7 @@ pub fn new_game(seed: u32) -> Game {
         age: 0
         hints: NO_HINTS
         last_gone: 0
+        rest: 0
     }
 }
 
@@ -363,6 +366,7 @@ priv fn Game.finish_board(mut game: Game, mut stage: kit.Stage) {
     stage.score += count * VIRUS_POINTS
     game.white_cells -= std.num.min(game.white_cells, count)
     game.eaten |= game.viruses
+    game.rest = game.viruses
     game.viruses = 0
     drop_hints(mut game)
     let bonus = BOARD_POINTS + game.white_cells * WHITE_CELL_POINTS
@@ -383,6 +387,7 @@ priv fn Game.next_board(mut game: Game) {
     game.open = 0
     game.eaten = 0
     game.burst = 0
+    game.rest = 0
     game.white_cells = virus_count(game.board) + SPARE_WHITE_CELLS
     game.begin_chain()
 }
