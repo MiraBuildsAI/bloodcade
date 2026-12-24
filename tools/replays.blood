@@ -25,15 +25,25 @@ priv fn write_replays() -> str {
     lines
 }
 
-/// Lets a robot play, then nobody, until the game is over. Two games wait for the player for ever: in
+/// Lets a robot play, then nobody, until the game is over. A game for two has a second player every
+/// other time, and the robot plays for both. Two games wait for the player for ever: in
 /// a game with taps a finger opens one place after the other until that goes wrong, and in Mitosis all
 /// four directions are pressed in turn until nothing can move.
 priv fn record_robot(mut page: web.Page, game: u32, seed: u32, steps: u32) -> str {
     page.close()
     let _ = page.start(game, seed, "")
+    let time = 0.0
+    if page.has_second() && seed % 2 == 1 {
+        for is_down in [true, false] {
+            page.press_key(kit.LEFT, is_down, 1)
+            for _ in 0..2 {
+                time += FRAME_TIME
+                let _ = page.show_frame(time)
+            }
+        }
+    }
     page.play_robot(steps)
     let is_waiting = page.text(0) == "mitosis"
-    let time = 0.0
     while page.mode is .Running {
         time += FRAME_TIME
         if page.has_taps() { tap_along(mut page, (time / FRAME_TIME).to_u32()) }

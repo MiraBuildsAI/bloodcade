@@ -34,7 +34,7 @@ const checkFrames = () => {
       frames++
     } while (mode === 1)
     compared += frames
-    if (frames !== game.frames || all !== game.all || !page.read(7).startsWith(game.score + ' point'))
+    if (frames !== game.frames || all !== game.all || !page.read(7).startsWith(game.score + ' '))
       problems.push(`different: ${game.replay.slice(0, 40)} ${frames} frames, ${page.read(7)}`)
   }
   console.log(`${only ?? 'all'}: ${games.length} games, ${compared} frames compared with the native build`)
