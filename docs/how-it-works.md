@@ -45,7 +45,7 @@ Keys and gamepads can't tap. So the game shows a cursor for them: the directions
 Some games need more:
 
 - **Platelet**: after every step, no drop is inside anything or has left the vessel except at the bottom, and each one still moves.
-- **Scan**: a second solver, which tries every way the viruses could lie, solves 1,600 boards in each run without a guess.
+- **Scan**: a second solver, which tries every way the viruses could lie, solves 1,920 boards in each run without a guess. And wherever the first tap goes, it opens 12 of the 64 cells at most.
 - **Swarm**: each shot is looked at in 21 moments of each step, also at speeds the game never reaches. Nothing may be more than a pixel deep in anything it should have hit.
 
 `tools/check.sh` plays robot games in the built page's own module, with keys, with a dragging finger and with taps. Every frame needs the same state and the same pixels as in the native build. It also plays each game again and again to see that memory doesn't grow, more than two hours in all, and tries 20,000 damaged replays.
@@ -66,8 +66,8 @@ Measured on 23 December 2026 on an Intel Core i9-14900K that was busy with other
 
 | | Plain | gzip | Brotli |
 |---|---|---|---|
-| The whole page | 143.6 KB | 96.6 KB | 93.0 KB |
-| Only the Blood module | 233.3 KB | 86.7 KB | 72.6 KB |
+| The whole page | 143.9 KB | 95.6 KB | 93.2 KB |
+| Only the Blood module | 233.5 KB | 87.4 KB | 72.9 KB |
 
 The module is packed inside the page, which is why the page is smaller.
 
