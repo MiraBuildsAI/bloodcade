@@ -67,8 +67,8 @@ Measured on 23 December 2026 on an Intel Core i9-14900K that was busy with other
 
 | | Plain | gzip | Brotli |
 |---|---|---|---|
-| The whole page | 159.9 KB | 107.7 KB | 105.2 KB |
-| Only the Blood module | 274.2 KB | 100.1 KB | 82.9 KB |
+| The whole page | 161.9 KB | 109.3 KB | 106.7 KB |
+| Only the Blood module | 277.4 KB | 101.8 KB | 84.5 KB |
 
 The module is packed inside the page, which is why the page is smaller.
 
