@@ -14,10 +14,15 @@ Small classic games that happen inside a body, written in [Blood](https://github
 | <img src="docs/images/scan.gif" width="240" alt="White cells eat viruses hidden in a piece of tissue, and the cells around them open in waves"> | <img src="docs/images/swarm.gif" width="240" alt="A drop of blood throws antibodies up at rows of germs, and some of the germs divide"> | <img src="docs/images/artery.gif" width="240" alt="Two viruses follow a drop of blood through vessels, valves shut behind it, and white cells eat them"> |
 | Hidden mines. Find the viruses by their numbers and send white cells to eat them. The numbers go down, and what reaches 0 opens in a chain. You never have to guess. | Rows of germs come closer. Dodge what they drop, hide behind the rafts, and hit a germ that swells before it's two. | A chase through the vessels of a body. Valves open and close with the heartbeat. Slip out just in time, and the viruses behind you are locked in. |
 
-The whole page is one file of 162 KB. It needs no server, loads nothing from anywhere, and works offline. Your best scores stay in your browser.
+| Mitosis |
+|:---:|
+| <img src="docs/images/mitosis.gif" width="240" alt="Cells with numbers slide over a small board, two of the same size join, and a white cell eats a virus beside them"> |
+| Sliding and joining. All cells slide at once, and two of the same size become one. Viruses get in the way, and joining two cells beside one gets it eaten. |
+
+The whole page is one file of 177 KB. It needs no server, loads nothing from anywhere, and works offline. Your best scores stay in your browser.
 
 <p align="center">
-  <img src="docs/images/menu.png" width="440" alt="The menu with the six games and a button to watch a replay">
+  <img src="docs/images/menu.png" width="560" alt="The menu with the seven games and a button to watch a replay">
   <img src="docs/images/phone.png" width="155" alt="Clot on a phone, with a round pad and three big buttons below the picture">
 </p>
 
@@ -31,6 +36,7 @@ The whole page is one file of 162 KB. It needs no server, loads nothing from any
 | Scan | Arrow keys move, `Space` opens a cell, `C` sends a white cell | Tap to open a cell, hold it to send a white cell |
 | Swarm | Left and right move, and the drop shoots by itself | Drag anywhere |
 | Artery | Arrow keys or WASD | Swipe anywhere, or use the pad |
+| Mitosis | Arrow keys or WASD | Swipe anywhere, or use the pad |
 
 With a mouse, a click in Scan opens a cell and a right click sends a white cell.
 
