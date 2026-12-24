@@ -127,6 +127,7 @@ pub fn Round.draw<G: Game>(round: Round<G>, view: View, mut screen: Screen) {
     screen.clear(INK)
     screen.shift(x, y)
     Game.draw(round.game, round.stage, view, mut screen)
+    screen.turn(false)
     draw_effects(round.stage, view.is_calm, mut screen)
     screen.shift(0, 0)
 }

@@ -81,6 +81,45 @@ test "a shift moves everything drawn after it" {
     assert read_back(screen, 0, 2, 4, 2) == "krwk/kkyk/"
 }
 
+/// Something of everything that can be drawn, partly over the edges.
+priv fn draw_all(mut screen: Screen) {
+    screen.rect(DUSK, -4, 10, 30, 7)
+    screen.rect(RED, WIDTH - 6, HEIGHT - 9, 30, 30)
+    screen.dot(GOLD, 3, 5)
+    screen.picture(CORNER, 40, 50)
+    screen.picture_flipped(CORNER, 50, 50, .Sideways)
+    screen.picture_flipped(CORNER, -1, 50, .UpsideDown)
+    screen.shape(CORNER, 60, HEIGHT - 1, BLUE)
+    screen.text("Turn 7?", 20, 90, BONE)
+    screen.text("Over the edge", WIDTH - 30, HEIGHT - 4, CORAL)
+    screen.text("Over the edge", -20, -3, CORAL)
+    screen.text_centered("Middle", 120, GREEN)
+}
+
+test "a turned screen shows the same upside down, also while it shakes" {
+    let shifts: [(i32, i32); 3] = [(0, 0), (3, -2), (-3, 1)]
+    for (x, y) in shifts {
+        let screen = Screen.new()
+        screen.shift(x, y)
+        draw_all(mut screen)
+        let other = Screen.new()
+        other.shift(0 - x, 0 - y)
+        other.turn(true)
+        draw_all(mut other)
+        for place_y in 0..HEIGHT {
+            for place_x in 0..WIDTH {
+                assert screen.color_at(place_x, place_y) == other.color_at(WIDTH - 1 - place_x, HEIGHT - 1 - place_y)
+            }
+        }
+        // Turned back, it's as before.
+        other.turn(false)
+        other.shift(x, y)
+        other.clear(INK)
+        draw_all(mut other)
+        assert other.hash() == screen.hash()
+    }
+}
+
 test "text is as wide as it says" {
     let screen = Screen.new()
     screen.text("Ill", 0, 0, BONE)

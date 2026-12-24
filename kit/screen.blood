@@ -29,11 +29,12 @@ pub struct Screen {
     priv pixels: Vec<u8>
     priv shift_x: i32
     priv shift_y: i32
+    priv is_turned: bool
 }
 
 /// A dark screen.
 pub fn Screen.new() -> Screen {
-    Screen { pixels: Vec.filled(PIXEL_COUNT, INK), shift_x: 0, shift_y: 0 }
+    Screen { pixels: Vec.filled(PIXEL_COUNT, INK), shift_x: 0, shift_y: 0, is_turned: false }
 }
 
 /// One color everywhere.
@@ -47,11 +48,21 @@ pub fn Screen.shift(mut screen: Screen, x: i32, y: i32) {
     screen.shift_y = y
 }
 
-/// The part of `length` pixels starting at `start` that is on a screen of `limit` pixels, as first
-/// and last-plus-one. Both are 0 when nothing is.
+/// Turns everything drawn from now on upside down around the middle of the screen, until it is turned
+/// back. So whoever sits on the other side of a phone sees it as it's meant.
+pub fn Screen.turn(mut screen: Screen, is_turned: bool) { screen.is_turned = is_turned }
+
+/// Where `length` pixels that are drawn at `start` begin on a screen of `limit` pixels.
 @inline
-priv fn visible(start: i32, shift: i32, length: i32, limit: i32) -> (u64, u64) {
-    let from = start.to_i64() + shift.to_i64()
+priv fn Screen.place_on(screen: Screen, start: i32, shift: i32, length: i32, limit: i32) -> i64 {
+    let from = if screen.is_turned { limit.to_i64() - start.to_i64() - length.to_i64() } else { start.to_i64() }
+    from + shift.to_i64()
+}
+
+/// The part of `length` pixels from `from` on that is on a screen of `limit` pixels, as first and
+/// last-plus-one. Both are 0 when nothing is.
+@inline
+priv fn visible(from: i64, length: i32, limit: i32) -> (u64, u64) {
     let to = from + length.to_i64()
     if from >= limit.to_i64() || to <= 0 || length <= 0 { return (0, 0) }
     let first = if from < 0 { 0 } else { from }
@@ -61,8 +72,8 @@ priv fn visible(start: i32, shift: i32, length: i32, limit: i32) -> (u64, u64) {
 
 /// A filled rectangle.
 pub fn Screen.rect(mut screen: Screen, color: u8, x: i32, y: i32, width: i32, height: i32) {
-    let (left, right) = visible(x, screen.shift_x, width, WIDTH)
-    let (top, bottom) = visible(y, screen.shift_y, height, HEIGHT)
+    let (left, right) = visible(screen.place_on(x, screen.shift_x, width, WIDTH), width, WIDTH)
+    let (top, bottom) = visible(screen.place_on(y, screen.shift_y, height, HEIGHT), height, HEIGHT)
     if left == right { return }
     for row in top..bottom {
         let start = row * WIDTH.to_u64()
@@ -92,18 +103,20 @@ pub fn Screen.shape(mut screen: Screen, art: Picture, x: i32, y: i32, color: u8)
 
 /// Draws the picture in its own colors, or all in `paint` when that isn't `CLEAR`.
 priv fn Screen.draw_picture(mut screen: Screen, art: Picture, x: i32, y: i32, flip: Flip, paint: u8) {
-    let (left, right) = visible(x, screen.shift_x, art.width.to_i32(), WIDTH)
-    let (top, bottom) = visible(y, screen.shift_y, art.height.to_i32(), HEIGHT)
+    let origin_x = screen.place_on(x, screen.shift_x, art.width.to_i32(), WIDTH)
+    let origin_y = screen.place_on(y, screen.shift_y, art.height.to_i32(), HEIGHT)
+    let (left, right) = visible(origin_x, art.width.to_i32(), WIDTH)
+    let (top, bottom) = visible(origin_y, art.height.to_i32(), HEIGHT)
     if left == right { return }
-    let origin_x = x.to_i64() + screen.shift_x.to_i64()
-    let origin_y = y.to_i64() + screen.shift_y.to_i64()
     let width = art.width.to_u64()
+    let is_mirrored = (flip is .Sideways) != screen.is_turned
+    let is_overturned = (flip is .UpsideDown) != screen.is_turned
     for row in top..bottom {
         let art_row = (row.to_i64() - origin_y).to_u64()
-        let from = if flip is .UpsideDown { art.height.to_u64() - 1 - art_row } else { art_row }
+        let from = if is_overturned { art.height.to_u64() - 1 - art_row } else { art_row }
         for column in left..right {
             let art_column = (column.to_i64() - origin_x).to_u64()
-            let across = if flip is .Sideways { width - 1 - art_column } else { art_column }
+            let across = if is_mirrored { width - 1 - art_column } else { art_column }
             let color = art.pixels[from * width + across]
             if color != CLEAR {
                 screen.pixels[row * WIDTH.to_u64() + column] = if paint == CLEAR { color } else { paint }
@@ -126,11 +139,12 @@ priv fn letter_width(letter: u8) -> i32 {
 
 /// Text with its top left corner at `x`, `y`. A letter the font doesn't have shows as a full box.
 pub fn Screen.text(mut screen: Screen, text: str, x: i32, y: i32, color: u8) {
-    let (top, bottom) = visible(y, screen.shift_y, TEXT_HEIGHT, HEIGHT)
+    let (top, bottom) = visible(screen.place_on(y, screen.shift_y, TEXT_HEIGHT, HEIGHT), TEXT_HEIGHT, HEIGHT)
     if top == bottom { return }
+    let shift = if screen.is_turned { 0 - screen.shift_x.to_i64() } else { screen.shift_x.to_i64() }
     let left = x
     for i in 0..text.len() {
-        if left.to_i64() + screen.shift_x.to_i64() >= WIDTH.to_i64() { return }
+        if left.to_i64() + shift >= WIDTH.to_i64() { return }
         let letter = text.byte(i)
         let width = letter_width(letter)
         if find_letter(letter) is .Some(place) {
