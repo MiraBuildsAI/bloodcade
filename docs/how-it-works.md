@@ -35,12 +35,23 @@ A game that sets `has_taps` gets each tap as a place on its own screen of 144 by
 
 Keys and gamepads can't tap. So the game shows a cursor for them: the directions move it, `FIRE` taps and `EXTRA` presses long. In `games/scan/rules.blood`, `Game.move_cursor` does that.
 
+## For two
+
+A game that sets `has_second` can be played by two people on one phone, as in Pulse:
+
+- Each half of the picture has a finger of its own. A finger stays with the player in whose half it landed, wherever it slides, and a third one does nothing.
+- A finger that lands in the upper half presses `SECOND_LANDS`. The second player's keys, A and D, and a second gamepad press `SECOND_LEFT` and `SECOND_RIGHT`. `Input.second` turns them into left and right, so both players can use the same rules.
+- `Screen.turn` draws upside down what the player at the top has to read.
+- `second_score` tells the page that two are playing. Then the game gives no best score, the page says who won, and the next one is for two again.
+
+In a replay, only the steps in which the second finger drags get longer.
+
 ## Tests
 
     blood test          # the rules, the kit and the page's logic, about a minute on four cores
     tools/check.sh      # the built page against the native build, about a minute, needs node
 
-`blood test` plays thousands of games with robots, 13,600 of Vein, 4,800 of Clot, 350 of Platelet, 900 of Scan, 50 long ones of Swarm, 560 of Artery and 800 of Mitosis, and after every step compares them with a second version of the rules that is written to be obvious instead of fast. Better robots fill the whole vessel in Vein, dissolve more than 400 rows in Clot, clear all ten levels of Platelet, win every game of Scan, get past all ten waves of Swarm, get through the first six levels of Artery, and make a cell of 512 in most games of Mitosis.
+`blood test` plays thousands of games with robots, 13,600 of Vein, 4,800 of Clot, 350 of Platelet, 900 of Scan, 50 long ones of Swarm, 560 of Artery, 800 of Mitosis and 190 of Pulse, and after every step compares them with a second version of the rules that is written to be obvious instead of fast. Better robots fill the whole vessel in Vein, dissolve more than 400 rows in Clot, clear all ten levels of Platelet, win every game of Scan, get past all ten waves of Swarm, get through the first six levels of Artery, and make a cell of 512 in most games of Mitosis.
 
 Some games need more:
 
@@ -49,8 +60,9 @@ Some games need more:
 - **Swarm**: each shot is looked at in 21 moments of each step, also at speeds the game never reaches. Nothing may be more than a pixel deep in anything it should have hit.
 - **Artery**: in every level, all oxygen can be reached from every place at every moment of the heartbeat, no part stays closed for two beats, and the viruses start at least eight places away. A robot gets through each of the ten levels.
 - **Mitosis**: a virus never takes the last free place and never ends the game by itself, and 30 swipes in a second are 30 moves.
+- **Pulse**: whatever the heart throws, somebody who sees it a quarter of a second late, stands at the far wall and has only keys still gets it. That's tried for more than 50,000 throws at all speeds, and for the cells that come from the other paddle. Simulated people play whole games: an attentive one about two and a half minutes, a careless one less than one and a half, and two of them against each other a bit under four.
 
-`tools/check.sh` plays robot games in the built page's own module, with keys, with a dragging finger and with taps. Every frame needs the same state and the same pixels as in the native build. It also plays each game again and again to see that memory doesn't grow, more than two hours in all, and tries 20,000 damaged replays.
+`tools/check.sh` plays robot games in the built page's own module, with keys, with one or two dragging fingers and with taps. Every frame needs the same state and the same pixels as in the native build. It also plays each game again and again to see that memory doesn't grow, more than four hours in all, and tries 20,000 damaged replays.
 
 ## Releases
 
@@ -64,21 +76,21 @@ Every push to `main` and every pull request runs the tests on GitHub. Only a tag
 
     tools/measure.sh    # needs node
 
-Measured on 23 December 2026 on an Intel Core i9-14900K that was busy with other work, with node 24 and a fresh checkout. The sizes and the times of Artery and Mitosis are from 24 December, with Blood 0.0.22:
+Measured on 24 December 2026 on an Intel Core i9-14900K that was also doing other work, with Blood 0.0.22, node 24 and a fresh checkout. The time until the menu is there is from 23 December:
 
 | | Plain | gzip | Brotli |
 |---|---|---|---|
-| The whole page | 177.2 KB | 120.6 KB | 118.2 KB |
-| Only the Blood module | 322.6 KB | 113.4 KB | 93.7 KB |
+| The whole page | 190.2 KB | 131.2 KB | 128.0 KB |
+| Only the Blood module | 353.8 KB | 123.7 KB | 101.3 KB |
 
 The module is packed inside the page, which is why the page is smaller.
 
 | One frame: a step, drawing, and the pixels for the canvas | Average | 1 in 1000 is slower than |
 |---|---|---|
-| In V8, the engine of Chrome | 0.05 to 0.20 ms | 0.11 to 0.28 ms |
-| Native | 0.02 to 0.11 ms | 0.04 to 0.14 ms |
+| In V8, the engine of Chrome | 0.03 to 0.07 ms | 0.06 to 0.13 ms |
+| Native | 0.01 to 0.05 ms | 0.03 to 0.12 ms |
 
-A 60 Hz screen gives each frame 16.7 ms. The numbers are ranges over the seven games, and because other programs on that PC moved them. They don't include the browser putting the canvas on the screen. While playing, a frame asks for no memory at all.
+A 60 Hz screen gives each frame 16.7 ms. The numbers are ranges over the eight games. When that PC was busier, some of them were three to four times as high. They don't include the browser putting the canvas on the screen. While playing, a frame asks for no memory at all.
 
 | From opening the page to the first picture of the menu, in Chrome, with five games | Middle of 13 | Lowest to highest |
 |---|---|---|
