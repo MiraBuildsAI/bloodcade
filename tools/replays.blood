@@ -25,16 +25,19 @@ priv fn write_replays() -> str {
     lines
 }
 
-/// Lets a robot play, then nobody, until the game is over. A game with taps waits for the player for
-/// ever, so there a finger opens one place after the other until that goes wrong.
+/// Lets a robot play, then nobody, until the game is over. Two games wait for the player for ever: in
+/// a game with taps a finger opens one place after the other until that goes wrong, and in Mitosis all
+/// four directions are pressed in turn until nothing can move.
 priv fn record_robot(mut page: web.Page, game: u32, seed: u32, steps: u32) -> str {
     page.close()
     let _ = page.start(game, seed, "")
     page.play_robot(steps)
+    let is_waiting = page.text(0) == "mitosis"
     let time = 0.0
     while page.mode is .Running {
         time += FRAME_TIME
         if page.has_taps() { tap_along(mut page, (time / FRAME_TIME).to_u32()) }
+        if is_waiting { press_along(mut page, (time / FRAME_TIME).to_u32()) }
         let _ = page.show_frame(time)
     }
     page.replay_text()
@@ -46,6 +49,12 @@ priv fn tap_along(mut page: web.Page, frame: u32) {
     let tap = frame / 12
     let (x, y) = ((tap * 18 % 144).to_f32(), (tap / 8 * 18 % 192).to_f32())
     page.move_finger(if frame % 12 == 0 { 0 } else { 2 }, x, y, 1.0)
+}
+
+/// A short press every six frames, each in the next direction.
+priv fn press_along(mut page: web.Page, frame: u32) {
+    let directions: [u8; 4] = [kit.LEFT, kit.UP, kit.RIGHT, kit.DOWN]
+    if frame % 3 == 0 { page.press_action(directions[(frame / 6 % 4).to_u64()], frame % 6 == 0) }
 }
 
 /// Plays a replay frame by frame and gives the number of frames, and one number that stands for

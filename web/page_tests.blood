@@ -135,8 +135,9 @@ test "a file with a replay is named after its game and its points" {
         visit.page.play_robot(1500)
         for i in 0..20_000 {
             if visit.page.mode is .Over { break }
-            // A game with taps waits for the player for ever.
+            // These two wait for the player for ever.
             if id == "scan" { tap_along(mut visit, i) }
+            if id == "mitosis" { press_along(mut visit, i) }
             wait(mut visit, 1)
         }
         assert visit.page.mode is .Over && visit.page.score > 0
@@ -205,7 +206,7 @@ test "a gamepad button that is still held doesn't count again in the menu" {
 }
 
 /// All games, in the order of the menu.
-priv const GAMES: [str; 6] = ["vein", "clot", "platelet", "scan", "swarm", "artery"]
+priv const GAMES: [str; 7] = ["vein", "clot", "platelet", "scan", "swarm", "artery", "mitosis"]
 
 /// A finger that lands on a pixel of the game, stays for some steps and lifts. One pixel is two wide on
 /// the page.
@@ -219,6 +220,12 @@ priv fn touch(mut visit: Visit, x: i32, y: i32, steps: u64) {
 /// A short tap on each cell of Scan, one after the other. Sooner or later that ends a game.
 priv fn tap_along(mut visit: Visit, tap: u64) {
     touch(mut visit, (tap % 8 * 18).to_i32(), (tap / 8 % 10 * 18).to_i32(), 2)
+}
+
+/// All four directions, one after the other. Sooner or later that ends a game of Mitosis.
+priv fn press_along(mut visit: Visit, press: u64) {
+    let directions: [u8; 4] = [kit.LEFT, kit.UP, kit.RIGHT, kit.DOWN]
+    visit.page.buttons.set(.Keyboard, if press % 2 == 0 { directions[press / 2 % 4] } else { 0 })
 }
 
 /// The number of the game with this name.
@@ -322,6 +329,59 @@ test "a finger drags in a game that wants it, and swipes in the others" {
         if held == kit.LEFT { swiped = true }
     }
     assert swiped
+}
+
+/// A swipe of 120 points in a direction, all of it between two steps.
+priv fn swipe_far(mut visit: Visit, direction: u8) {
+    let way: (f32, f32) = match direction {
+        kit.LEFT => (-1.0, 0.0)
+        kit.RIGHT => (1.0, 0.0)
+        kit.UP => (0.0, -1.0)
+        _ => (0.0, 1.0)
+    }
+    visit.page.move_finger(0, 300.0, 300.0, 2.0)
+    for i in 1u32..=12 {
+        let far = i.to_f32() * 10.0
+        visit.page.move_finger(1, 300.0 + way.0 * far, 300.0 + way.1 * far, 2.0)
+    }
+    visit.page.move_finger(2, 300.0 + way.0 * 120.0, 300.0 + way.1 * 120.0, 2.0)
+}
+
+/// The presses in a replay, in their order.
+priv fn presses(replay: kit.Replay) -> Vec<u8> {
+    let all: Vec<u8> = []
+    let before: u8 = 0
+    for (held, drag) in inputs(replay) {
+        if held & ~before != 0 { all.push(held & ~before) }
+        before = held
+    }
+    all
+}
+
+test "in Mitosis every swipe is one move, however long it is and however fast they come" {
+    let directions: [u8; 4] = [kit.LEFT, kit.UP, kit.RIGHT, kit.DOWN]
+    // Every two steps is 30 swipes in a second, and a few even come within one step.
+    for pause in 0u64..=2 {
+        let visit = visit()
+        assert visit.page.start(number_of("mitosis"), 5, "")
+        wait(mut visit, 2)
+        let wanted: Vec<u8> = []
+        for i in 0..12 {
+            let direction = directions[(i * i + i / 3) % 4]
+            swipe_far(mut visit, direction)
+            wanted.push(direction)
+            wait(mut visit, pause)
+        }
+        wait(mut visit, 40)
+        for i in 0..20_000 {
+            if visit.page.mode is .Over { break }
+            press_along(mut visit, i)
+            wait(mut visit, 1)
+        }
+        let all = presses(kit.read_replay(visit.page.text(TEXT_REPLAY))?)
+        assert all.len() > wanted.len()
+        for i in 0..wanted.len() { assert all[i] == wanted[i] }
+    }
 }
 
 /// The taps in a replay, each with its step.
@@ -476,7 +536,7 @@ test "nothing a finger did before the start or in a pause moves anything later" 
 
 test "the lowest button of a gamepad means the game's main button, and choosing in a menu" {
     let visit = visit()
-    for (id, main) in [("vein", kit.FIRE), ("clot", kit.UP), ("platelet", kit.FIRE), ("scan", kit.FIRE), ("swarm", kit.FIRE), ("artery", kit.FIRE)] {
+    for (id, main) in [("vein", kit.FIRE), ("clot", kit.UP), ("platelet", kit.FIRE), ("scan", kit.FIRE), ("swarm", kit.FIRE), ("artery", kit.FIRE), ("mitosis", kit.FIRE)] {
         assert visit.page.start(number_of(id), 5, "")
         visit.page.read_gamepad(1, 0.0, 0.0)
         wait(mut visit, 2)
@@ -506,6 +566,7 @@ test "each game shows only the controls it uses" {
         ("scan", 0, 0)
         ("swarm", 0, 0)
         ("artery", kit.DIRECTIONS, 0)
+        ("mitosis", kit.DIRECTIONS, 0)
     ] {
         assert page.find_game(number_of(id))
         assert page.about.pad() == pad && page.about.actions.len() == actions
