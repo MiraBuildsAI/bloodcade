@@ -91,7 +91,7 @@ priv const LEVEL_TEXTS: [Level; 10] = [
         o-o-o-o-D-o-o-o-o
         """ }
     Level { name: "KIDNEYS", rows: """
-        o-o-o-o-f-o-o-o-o
+        o-o-o-o-w-o-o-o-o
         |.....|.|.|.....|
         o.....o-o-o.....o
         |.....|.|.|.....|
@@ -114,13 +114,13 @@ priv const LEVEL_TEXTS: [Level; 10] = [
         o-o-o-o-D-o-o-o-o
         """ }
     Level { name: "LIVER", rows: """
-        o-o-o-o-f-o-o-o-o
+        o-o-o-o-w-o-o-o-o
         |.....1.....1...|
         o.o-o-o-o-o-o...o
         |.|...|...|.|...|
         o1o-o-o-o-o-o1o-o
         |.............|.|
-        o-o-o-o-o-o-o-o-w
+        o-o-o-o-o-o-o-o-o
         |...|.....|...|..
         f...o.....o...o..
         |...|.....|...|..
@@ -137,11 +137,11 @@ priv const LEVEL_TEXTS: [Level; 10] = [
         o-o-o-o-D-o-o-o..
         """ }
     Level { name: "LUNGS", rows: """
-        o-o-o-o-f-o-o-o-o
+        f-o-o-o-o-o-o-o-f
         |.....|.|.|.....|
         o.....o-o-o.....o
         |.....|.|.|.....|
-        l-o-o-o-w-o-o-o-o
+        o-o-o-o-o-o-o-o-o
         |.....|.|.|.....|
         o.o-o1o.o.o2o-o.o
         |.|.|.|.|.|.|.|.|
@@ -164,9 +164,9 @@ priv const LEVEL_TEXTS: [Level; 10] = [
         |.....|...|.....|
         o.o-o.o-o-o.o-o.o
         |.|.|.|.|.|.|.|.|
-        o1o-o1o-f-o1o-o1o
+        o1o-o1o-w-o1o-o1o
         |.....|...|.....|
-        l-o-o-o-o-o-o-o-o
+        o-o-o-o-o-o-o-o-o
         |.|...........|.|
         o-o.o-o-o-o-o.o-o
         |.|.|...|...|.|.|
