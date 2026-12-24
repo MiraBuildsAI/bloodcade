@@ -1,0 +1,115 @@
+/// Three short hints for whoever plays for the first time: what a number means, that it goes down when a
+/// virus is gone, and that a 0 opens everything around it.
+///
+/// Each one comes once in a game, when it first happens and the one before it is over.
+/// They only change what is drawn. The game never waits for them and never asks them anything, so they
+/// aren't part of its hash.
+namespace scan
+
+/// How long a hint stays, and how long at least when the next one already waits.
+priv const HINT_STEPS: u32 = 360
+priv const SHORT_HINT_STEPS: u32 = 240
+/// By then the whole first area has opened, with the numbers around it.
+priv const FIRST_HINT_STEP: u32 = 40
+
+// The places of the hints in `Hints.cells`.
+priv const HINT_NUMBER: u64 = 0
+priv const HINT_GONE: u64 = 1
+priv const HINT_ZERO: u64 = 2
+priv const HINT_COUNT: u64 = 3
+
+@derive(Copy, Eq, Show)
+priv struct Hints {
+    /// The cell with the number that each hint is about, as soon as there's a reason for the hint.
+    cells: [Option<u64>; 3]
+    /// The hint that shows or comes next, and for how many steps it has shown.
+    next: u64
+    time: u32
+}
+
+priv const NO_HINTS: Hints = Hints { cells: [.None; 3], next: 0, time: 0 }
+
+/// The hint that shows now, and the cell with its number.
+priv fn hint_of(game: Game) -> Option<(u64, u64)> {
+    let hints = game.hints
+    if !(game.phase is .Playing) || hints.next == HINT_COUNT { return .None }
+    if hints.next == HINT_NUMBER && game.time < FIRST_HINT_STEP { return .None }
+    let .Some(cell) = hints.cells[hints.next] else { return .None }
+    .Some((hints.next, cell))
+}
+
+/// How many viruses touch a cell now.
+priv fn viruses_at(game: Game, cell: u64) -> u32 { (around(only(cell)) & game.viruses).popcount().to_u32() }
+
+/// Lets the time of a hint pass.
+priv fn move_hints(mut game: Game) {
+    let .Some((hint, _)) = hint_of(game) else { return }
+    game.hints.time += 1
+    let is_next_waiting = hint + 1 < HINT_COUNT && game.hints.cells[hint + 1].is_some()
+    if game.hints.time < (if is_next_waiting { SHORT_HINT_STEPS } else { HINT_STEPS }) { return }
+    game.hints.next += 1
+    game.hints.time = 0
+}
+
+/// The highest number on the board explains best what numbers are.
+priv fn hint_at_number(mut game: Game) {
+    if game.hints.next != HINT_NUMBER { return }
+    game.hints.cells[HINT_NUMBER] = .None
+    let best: u32 = 0
+    for cell in 0..CELL_COUNT {
+        let number = if game.open & only(cell) != 0 { viruses_at(game, cell) } else { 0 }
+        if number <= best { continue }
+        best = number
+        game.hints.cells[HINT_NUMBER] = .Some(cell)
+    }
+}
+
+/// A virus is gone, and so the numbers around it went down.
+priv fn hint_at_gone(mut game: Game, virus: u64) {
+    if game.hints.next == HINT_COUNT { return }
+    // The first hint can't be about a number that is gone now.
+    if game.hints.cells[HINT_NUMBER] is .Some(cell) && viruses_at(game, cell) == 0 {
+        hint_at_number(mut game)
+        if game.hints.next == HINT_NUMBER && game.hints.cells[HINT_NUMBER].is_none() {
+            game.hints.next = HINT_GONE
+            game.hints.time = 0
+        }
+    }
+    let highest: Option<u64> = .None
+    let zero: Option<u64> = .None
+    for cell in 0..CELL_COUNT {
+        // Those that opened just now had no number before.
+        if around(only(virus)) & game.open & only(cell) == 0 || game.waves[cell] != 0 { continue }
+        let number = viruses_at(game, cell)
+        if number == 0 && has_opened_more(game, cell) { zero = .Some(cell) }
+        if highest is .Some(other) && viruses_at(game, other) >= number { continue }
+        highest = .Some(cell)
+    }
+    // A hint is always about the virus that went last. When a 0 opens more, both are about that number.
+    if highest.is_some() { game.hints.cells[HINT_GONE] = if zero.is_some() { zero } else { highest } }
+    if zero.is_some() { game.hints.cells[HINT_ZERO] = zero }
+}
+
+/// Whether cells around this one opened in the first wave of the last chain.
+priv fn has_opened_more(game: Game, cell: u64) -> bool {
+    for other in 0..CELL_COUNT {
+        if around(only(cell)) & only(other) != 0 && game.waves[other] == 1 { return true }
+    }
+    false
+}
+
+/// The board is solved. A hint that couldn't be read in time comes again on the next one.
+priv fn drop_hints(mut game: Game) {
+    if game.hints.time >= SHORT_HINT_STEPS { game.hints.next += 1 }
+    game.hints.cells = [.None; 3]
+    game.hints.time = 0
+}
+
+priv fn hint_text(game: Game, hint: u64, cell: u64) -> str {
+    let number = viruses_at(game, cell)
+    match hint {
+        HINT_NUMBER => if number == 1 { "1: 1 VIRUS TOUCHES IT" } else { "$number: $number VIRUSES TOUCH IT" }
+        HINT_GONE => "VIRUS GONE: ${number + 1} IS NOW $number"
+        _ => "0 OPENS ALL AROUND IT"
+    }
+}

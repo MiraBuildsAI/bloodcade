@@ -106,6 +106,11 @@ pub struct Game {
     priv mood_time: u32
     /// Steps since the start, for things that move by themselves.
     priv age: u32
+
+    // These only matter for the drawing.
+    priv hints: Hints
+    /// The virus that the last touch ate or opened, as a set.
+    priv last_gone: u64
 }
 
 pub fn new_game(seed: u32) -> Game {
@@ -129,6 +134,8 @@ pub fn new_game(seed: u32) -> Game {
         mood: .Calm
         mood_time: 0
         age: 0
+        hints: NO_HINTS
+        last_gone: 0
     }
 }
 
@@ -153,6 +160,7 @@ pub fn Game.advance(mut game: Game, input: kit.Input, mut stage: kit.Stage) {
     game.time += 1
     game.mood_time += 1
     game.advance_chain(mut stage)
+    move_hints(mut game)
     match game.phase {
         .Fresh | .Playing => {}
         .Cleared => {
@@ -239,6 +247,7 @@ priv fn touch_cell(mut game: Game, cell: u64, is_long: bool, mut stage: kit.Stag
         game.begin_chain()
         let before = stage.score
         game.open_chain(only(cell), 1, mut stage)
+        hint_at_number(mut game)
         show_points(stage.score - before, cell, mut stage)
         return
     }
@@ -251,6 +260,7 @@ priv fn touch_cell(mut game: Game, cell: u64, is_long: bool, mut stage: kit.Stag
     let is_virus = game.viruses & only(cell) != 0
     let before = stage.score
     game.begin_chain()
+    if is_virus { game.last_gone = only(cell) }
     if is_long { game.white_cells -= 1 }
     if is_virus && is_long { game.eat(cell, mut stage) }
     else if is_virus { game.catch_virus(cell, mut stage) }
@@ -263,6 +273,7 @@ priv fn touch_cell(mut game: Game, cell: u64, is_long: bool, mut stage: kit.Stag
         game.open_chain(only(cell), if is_long { 0 } else { BEST_WAVE }, mut stage)
     }
     show_points(stage.score - before, cell, mut stage)
+    if is_virus { hint_at_gone(mut game, cell) }
     if game.phase is .Playing { game.finish_board(mut stage) }
 }
 
@@ -311,6 +322,7 @@ priv fn Game.begin_chain(mut game: Game) {
     game.waves = [0; 64]
     game.wave_count = 0
     game.chain_time = 0
+    game.last_gone = 0
 }
 
 /// Opens these cells as the first wave, and then wave by wave everything around open cells that touch
@@ -352,6 +364,7 @@ priv fn Game.finish_board(mut game: Game, mut stage: kit.Stage) {
     game.white_cells -= std.num.min(game.white_cells, count)
     game.eaten |= game.viruses
     game.viruses = 0
+    drop_hints(mut game)
     let bonus = BOARD_POINTS + game.white_cells * WHITE_CELL_POINTS
     if game.is_last_board() { bonus += game.spares * SPARE_POINTS }
     stage.score += bonus
@@ -374,7 +387,7 @@ priv fn Game.next_board(mut game: Game) {
     game.begin_chain()
 }
 
-/// Adds everything that decides what happens next.
+/// Adds everything that decides what happens next. That leaves out what is only for the drawing.
 priv fn add_state(game: Game, mut hash: kit.Hash) {
     hash.add(game.seed.to_u64() << 32 | game.board.to_u64())
     hash.add(match game.phase { .Fresh => 0, .Playing => 1, .Cleared => 2, .Ending => 3 })

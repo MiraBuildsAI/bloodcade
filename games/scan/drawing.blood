@@ -7,6 +7,8 @@ priv const FLASH_STEPS: i32 = 9
 priv const RING_STEPS: u32 = 5
 /// How long a white cell takes to get to its virus, and the drop shows what it feels.
 priv const COMING_STEPS: u32 = 9
+/// How long a number that has just reached 0 still shows it.
+priv const ZERO_STEPS: u32 = 30
 priv const MOOD_STEPS: u32 = 60
 
 /// The colors of the numbers from 1 on, which only help. Every number has its own shape.
@@ -38,12 +40,15 @@ priv fn Game.draw_strip(game: Game, is_calm: bool, mut screen: kit.Screen) {
     let left = kit.WIDTH - 4 - kit.text_width(number)
     screen.picture(BOARD_ICON, left - 12, 167)
     screen.text(number, left, 168, kit.PEACH)
-    if game.wave_count > 3 && game.chain_time < game.wave_count * WAVE_STEPS + 40 {
+    let is_first = game.board == 0
+    if hint_of(game) is .Some((hint, cell)) {
+        screen.text(hint_text(game, hint, cell), 26, 181, kit.GOLD)
+    } else if game.hints.next > HINT_NUMBER && game.wave_count > 3 && game.chain_time < game.wave_count * WAVE_STEPS + 40 {
         let shown = std.num.min(game.chain_time / WAVE_STEPS + 1, game.wave_count)
         screen.text("CHAIN OF $shown", 26, 181, kit.GOLD)
-    } else if game.phase is .Fresh {
+    } else if game.phase is .Fresh && !is_first {
         screen.text("OPEN ANY CELL", 26, 181, kit.CORAL)
-    } else if game.board == 0 && game.phase is .Playing {
+    } else if is_first && game.phase is .Fresh | .Playing {
         screen.text(if game.has_cursor { "SPACE OPENS, C EATS" } else { "TAP OPENS, HOLD EATS" }, 26, 181, kit.CORAL)
     }
 }
@@ -94,17 +99,36 @@ priv fn Game.draw_board(game: Game, finger: Option<kit.Finger>, is_calm: bool, m
         let (x, y) = middle_of(cell)
         game.draw_cell(cell, x, y, touched == .Some(cell), meant & only(cell) != 0, is_calm, mut screen)
     }
+    if hint_of(game) is .Some((hint, about)) { game.draw_marks(hint, about, mut screen) }
     if game.has_cursor && game.phase is .Fresh | .Playing {
         let (x, y) = middle_of(game.cursor)
         draw_corners(x, y, if is_calm || game.age / 16 % 2 == 0 { 9 } else { 8 }, mut screen)
     }
 }
 
+/// Shows on the board what a hint is about: its number, and the cells around it that it means.
+priv fn Game.draw_marks(game: Game, hint: u64, about: u64, mut screen: kit.Screen) {
+    let meant = match hint { HINT_NUMBER => ~(game.open | game.eaten | game.burst), HINT_ZERO => ~0u64, _ => 0 }
+    for cell in 0..CELL_COUNT {
+        if around(only(about)) & meant & only(cell) == 0 { continue }
+        let (x, y) = middle_of(cell)
+        draw_outline(kit.CORAL, x, y, mut screen)
+    }
+    let (x, y) = middle_of(about)
+    draw_outline(kit.GOLD, x, y, mut screen)
+    if viruses_at(game, about) == 0 { draw_number(0, x, y, kit.GOLD, mut screen) }
+}
+
+priv fn draw_number(number: u64, x: i32, y: i32, color: u8, mut screen: kit.Screen) {
+    let text = "$number"
+    screen.text(text, x - kit.text_width(text) / 2, y - 3, color)
+}
+
 /// One cell around its middle.
 priv fn Game.draw_cell(game: Game, cell: u64, x: i32, y: i32, is_touched: bool, is_meant: bool, is_calm: bool, mut screen: kit.Screen) {
     let bit = only(cell)
     if game.eaten & bit != 0 {
-        let is_new = game.cursor == cell && game.chain_time < COMING_STEPS && !(game.phase is .Cleared)
+        let is_new = game.last_gone == bit && game.chain_time < COMING_STEPS && !(game.phase is .Cleared)
         let above: i32 = if is_new { (COMING_STEPS - game.chain_time).to_i32() * 2 } else { 0 }
         if is_new { screen.picture(VIRUS, x - 6, y - 6) }
         screen.picture(WHITE_CELL, x - 7, y - 6 - above)
@@ -132,14 +156,17 @@ priv fn Game.draw_cell(game: Game, cell: u64, x: i32, y: i32, is_touched: bool, 
         return
     }
     draw_hollow(x, y, mut screen)
-    let number = around(bit) & game.viruses
-    if number == 0 { return }
-    let count = number.popcount()
+    let count = (around(bit) & game.viruses).popcount()
+    let has_lost_one = game.last_gone & around(bit) != 0
+    if count == 0 {
+        // A number that has just reached 0 shows that before it goes.
+        if has_lost_one && game.waves[cell] == 0 && game.chain_time < ZERO_STEPS { draw_number(0, x, y, kit.BONE, mut screen) }
+        return
+    }
     // A number jumps when it has just gone down.
-    let is_changed = (game.eaten | game.burst) & only(game.cursor) & around(bit) != 0 && game.chain_time < 14
+    let is_changed = has_lost_one && game.chain_time < 14
     let color = if is_changed { kit.BONE } else { NUMBER_COLORS[count - 1] }
-    let text = "$count"
-    screen.text(text, x - kit.text_width(text) / 2, y - 3 - (if is_changed && !is_calm { 1 } else { 0 }), color)
+    draw_number(count, x, y - (if is_changed && !is_calm { 1 } else { 0 }), color, mut screen)
 }
 
 /// An open cell: only its edge is left.

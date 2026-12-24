@@ -1,0 +1,193 @@
+/// The hints on the first board: their order, their times, and that each one is true.
+namespace scan
+
+priv const NO_INPUT: kit.Input = kit.Input { held: 0, pressed: 0 }
+
+/// A hint is about a number that's really on the board, and says what is true now.
+priv fn check_hint(game: Game, hint: u64, cell: u64) {
+    let number = viruses_at(game, cell)
+    assert game.open & only(cell) != 0 && game.number(cell) == .Some(number)
+    let text = hint_text(game, hint, cell)
+    if hint == HINT_NUMBER {
+        assert number > 0 && text.starts_with("$number: $number VIRUS")
+    } else if hint == HINT_GONE {
+        assert text == "VIRUS GONE: ${number + 1} IS NOW $number"
+    } else {
+        assert number == 0 && around(only(cell)) & ~(game.open | game.eaten | game.burst) == 0
+    }
+}
+
+/// The font draws a full box for a letter that it doesn't have.
+priv fn is_in_font(text: str, mut screen: kit.Screen) -> bool {
+    for i in 0..text.len() {
+        screen.clear(kit.INK)
+        screen.text(text[i..i + 1], 0, 0, kit.GOLD)
+        let count: u32 = 0
+        for y in 0i32..7 { for x in 0i32..5 { if screen.color_at(x, y) == kit.GOLD { count += 1 } } }
+        if count == 35 { return false }
+    }
+    true
+}
+
+test "every hint fits below the board, whatever its number, and the font has its letters" {
+    let screen = kit.Screen.new()
+    assert !is_in_font("=", mut screen)
+    let game = new_board(0, only(27))
+    for number in 0u32..=8 {
+        let left = number
+        game.viruses = 0
+        for cell in 0..CELL_COUNT {
+            if left > 0 && around(only(27)) & only(cell) != 0 { game.viruses |= only(cell); left -= 1 }
+        }
+        for hint in 0..HINT_COUNT {
+            let text = hint_text(game, hint, 27)
+            assert 26 + kit.text_width(text) <= 143 && is_in_font(text, mut screen)
+        }
+    }
+}
+
+/// Everything that decides what happens next, as one number.
+priv fn state_hash(game: Game) -> u64 {
+    let hash = kit.Hash.new()
+    add_state(game, mut hash)
+    hash.value()
+}
+
+test "hints come once, in order, stay long enough, are true, and change nothing" (seed: u64) {
+    let random = std.rand.seeded(seed)
+    let game = new_game(seed.to_u32())
+    let stage = kit.Stage.new(1)
+    // The same game, whose hints are lost again and again.
+    let other = new_game(seed.to_u32())
+    let other_stage = kit.Stage.new(1)
+    let player: Player = match seed % 3 { 0 => .Careful, 1 => .Wild, _ => .Clumsy }
+    let last: u8 = 0
+    let shown: [u32; 3] = [0; 3]
+    let is_over: [bool; 3] = [false; 3]
+    // The cells whose numbers the last virus took down by one.
+    let lowered: u64 = 0
+    for step in 0..3000 {
+        if stage.is_over() { break }
+        let moves = play(player, game, last, step, mut random)
+        let input = kit.Input { held: moves.buttons, pressed: moves.buttons & ~last, tap: moves.tap }
+        last = moves.buttons
+        let was_playing = game.phase is .Playing
+        let before = hint_of(game)
+        let old: Vec<Option<u32>> = [game.number(cell) for cell in 0..CELL_COUNT]
+        game.advance(input, mut stage)
+        let now_lowered: u64 = 0
+        for cell in 0..CELL_COUNT {
+            if old[cell] is .Some(number) && number > 0 && game.number(cell) == .Some(number - 1) { now_lowered |= only(cell) }
+        }
+        if now_lowered != 0 { lowered = now_lowered }
+        other.advance(input, mut other_stage)
+        assert state_hash(game) == state_hash(other) && stage.score == other_stage.score
+        if step % 7 == 0 { other.hints = NO_HINTS }
+        let now = hint_of(game)
+        if before is .Some((hint, _)) {
+            shown[hint] += 1
+            if !(now is .Some((next, _)) && next == hint) {
+                let is_solved = was_playing && !(game.phase is .Playing)
+                let is_number_gone = hint == HINT_NUMBER && around(game.viruses) & game.open == 0
+                // The first hint already counts the step in which it comes up.
+                assert is_solved || is_number_gone || shown[hint] + 1 >= SHORT_HINT_STEPS
+                assert shown[hint] <= HINT_STEPS
+                is_over[hint] = game.hints.next > hint
+                // On a solved board there was no time to read it, so it may come again.
+                if !is_over[hint] { shown[hint] = 0 }
+            }
+        }
+        if now is .Some((hint, cell)) {
+            check_hint(game, hint, cell)
+            assert !is_over[hint] && (hint != HINT_GONE || lowered & only(cell) != 0)
+            for earlier in 0..hint { assert is_over[earlier] }
+        }
+    }
+}
+
+test "the first hint waits until the first area is open, and the way to play is told before it" (seed: u64) {
+    let game = new_game(seed.to_u32())
+    let stage = kit.Stage.new(1)
+    for _ in 0..100 {
+        game.advance(NO_INPUT, mut stage)
+        assert hint_of(game).is_none()
+    }
+    tap(mut game, mut stage, seed % CELL_COUNT, false)
+    while hint_of(game).is_none() {
+        assert game.time < FIRST_HINT_STEP
+        game.advance(NO_INPUT, mut stage)
+    }
+    assert game.chain_time.to_i32() >= (game.wave_count * WAVE_STEPS).to_i32() + FLASH_STEPS
+    let .Some((hint, about)) = hint_of(game) else { fail std.NotFound {} }
+    assert hint == HINT_NUMBER
+    // No other number is higher.
+    for cell in 0..CELL_COUNT { assert (game.number(cell) ?? 0) <= viruses_at(game, about) }
+}
+
+/// Whether a cell shows something of this color.
+priv fn shows(screen: kit.Screen, cell: u64, color: u8) -> bool {
+    let (x, y) = middle_of(cell)
+    for i in 0i32..49 { if screen.color_at(x - 3 + i % 7, y - 3 + i / 7) == color { return true } }
+    false
+}
+
+test "a number that reaches 0 shows it for a moment, and only then" {
+    // One virus is alone. The others wall off two corners.
+    let viruses = cells_in("""
+        #.......
+        ........
+        ........
+        ........
+        ........
+        ........
+        ##....##
+        .#....#.
+        """)
+    let game = new_board(viruses, only(9))
+    let stage = kit.Stage.new(1)
+    let screen = kit.Screen.new()
+    let view = kit.View { best: 0, is_calm: true }
+    game.hints.next = HINT_COUNT
+    game.cursor = 0
+    press(mut game, mut stage, kit.EXTRA)
+    for step in 0u32..60 {
+        draw_game(game, stage, view, mut screen)
+        assert shows(screen, 9, kit.BONE) == (game.chain_time < ZERO_STEPS)
+        game.advance(NO_INPUT, mut stage)
+    }
+    // Another cell opens, and the cursor goes back to the white cell at once. No virus went, so no 0 shows.
+    game.cursor = 63
+    press(mut game, mut stage, kit.FIRE)
+    game.cursor = 0
+    draw_game(game, stage, view, mut screen)
+    assert game.phase is .Playing && game.chain_time < ZERO_STEPS && !shows(screen, 9, kit.BONE)
+}
+
+test "a virus that is gone lowers a number, and a 0 opens what is around it" {
+    for is_long in [false, true] {
+        let viruses = cells_in("""
+            #.......
+            ........
+            ........
+            .....#..
+            ........
+            ........
+            .......#
+            #.......
+            """)
+        let game = new_board(viruses, only(9) | only(28))
+        let stage = kit.Stage.new(1)
+        game.hints.next = HINT_GONE
+        assert hint_of(game).is_none()
+        tap(mut game, mut stage, 0, is_long)
+        // The number at 9 went from 1 to 0 and opened more, so both hints are about it.
+        assert hint_of(game) == .Some((HINT_GONE, 9))
+        assert hint_text(game, HINT_GONE, 9) == "VIRUS GONE: 1 IS NOW 0"
+        for _ in 0..SHORT_HINT_STEPS { game.advance(NO_INPUT, mut stage) }
+        assert hint_of(game) == .Some((HINT_ZERO, 9))
+        for _ in 0..HINT_STEPS { game.advance(NO_INPUT, mut stage) }
+        assert hint_of(game).is_none()
+        tap(mut game, mut stage, 29, is_long)
+        assert hint_of(game).is_none()
+    }
+}
