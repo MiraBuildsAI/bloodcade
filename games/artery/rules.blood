@@ -1,0 +1,702 @@
+/// The rules of Artery.
+///
+/// A drop of blood runs through the vessels of a body and collects the oxygen in them. It goes on until
+/// a wall stops it, and the player turns it. Viruses chase it, each kind in its own way. When all oxygen
+/// is collected, the next level comes, with other vessels and faster viruses.
+///
+/// Our own twist: valves. At each heartbeat the open ones close and the others open, and the player
+/// hears and sees it coming. So parts of the vessels are closed off for one beat. A virus in such a part
+/// is locked in when the drop isn't there too. It can't move, and a white cell comes and eats it. Two
+/// that are locked in by the same beat are worth four times as much as one. After a while they come back
+/// far away from the drop, a little faster each time.
+///
+/// Everybody runs from place to place. A valve only stops those who haven't set off yet: whoever is on
+/// the way through one gets to the other side. Everything is counted in whole numbers, 256 to a pixel.
+namespace artery
+
+/// One pixel.
+pub const PIXEL: i32 = 256
+/// How far it is from one place to the next.
+pub const WAY: i32 = 16 * PIXEL
+/// The drop is caught when a virus is nearer than this.
+priv const TOUCH: i32 = 7 * PIXEL
+
+/// How far the drop runs in a step in the first level, how much further in each of the next ones, and in
+/// how many of them.
+priv const DROP_SPEED: i32 = 205
+priv const MORE_DROP_SPEED: i32 = 5
+priv const FASTER_LEVELS: i32 = 9
+/// How far a virus runs in a step in the second level, and how much further in each one after it. After
+/// the last level it's less.
+priv const VIRUS_SPEED: i32 = 100
+priv const MORE_VIRUS_SPEED: i32 = 8
+priv const LATE_VIRUS_SPEED: i32 = 5
+/// In the first level the virus only comes after so many steps. Its speed goes from the first one to the
+/// second one in so many more.
+priv const FIRST_AWAY_STEPS: u32 = 900
+priv const FIRST_VIRUS_SPEEDS: (i32, i32) = (52, 100)
+priv const EASY_STEPS: u32 = 3600
+/// How much faster a virus is each time it comes back, and how fast it gets at most, compared to the
+/// drop.
+priv const BACK_SPEED: i32 = 8
+priv const MOST_AHEAD: i32 = 16
+
+/// Steps from one heartbeat to the next in the first level, how much less in each of the next ones, and
+/// at least.
+priv const BEAT_STEPS: u32 = 300
+priv const LESS_BEAT_STEPS: u32 = 13
+priv const LEAST_BEAT_STEPS: u32 = 150
+/// So long before a beat the valves begin to tremble. It ticks three times.
+pub const SOON_STEPS: u32 = 60
+priv const TICK_STEPS: u32 = 20
+
+/// Closed parts have at most this many places. Everything bigger is where the game goes on.
+priv const MOST_CLOSED: u64 = 12
+
+/// A lurker rushes when the drop is this near, for so many steps, and then has to rest.
+priv const RUSH_WAY: u8 = 4
+priv const RUSH_STEPS: u32 = 120
+priv const REST_STEPS: u32 = 180
+/// A wanderer turns at one of so many places where it could go straight on.
+priv const TURN_CHANCE: u64 = 4
+
+/// A press waits for the next place where it's possible. One more that comes within so many steps waits
+/// behind it.
+priv const QUICK_STEPS: u32 = 14
+
+/// When a virus that is locked in gets eaten, when it comes back, and how long it only shows then.
+pub const EATEN_STEPS: u32 = 100
+priv const AWAY_STEPS: u32 = 480
+pub const COMING_STEPS: u32 = 90
+
+priv const OXYGEN_POINTS: u32 = 5
+/// What each virus is worth, times how many were locked in by the same beat.
+priv const VIRUS_POINTS: u32 = 100
+priv const LEVEL_POINTS: u32 = 200
+
+/// How many drops can wait for their turn, and how many do at the start. Every third level brings one.
+pub const MOST_SPARES: u32 = 3
+priv const FIRST_SPARES: u32 = 2
+priv const LEVELS_PER_DROP: u32 = 3
+
+/// The level starts after this many steps, or at the first press.
+priv const READY_STEPS: u32 = 150
+priv const HURT_STEPS: u32 = 80
+priv const CLEARED_STEPS: u32 = 110
+priv const ENDING_STEPS: u32 = 100
+
+/// The places of the sounds in `Game.sounds`.
+priv const SOUND_OXYGEN: u32 = 0
+priv const SOUND_TICK: u32 = 1
+priv const SOUND_BEAT: u32 = 2
+priv const SOUND_LOCKED: u32 = 3
+priv const SOUND_EATEN: u32 = 4
+priv const SOUND_MANY_EATEN: u32 = 5
+priv const SOUND_RUSH: u32 = 6
+priv const SOUND_COMING: u32 = 7
+priv const SOUND_HURT: u32 = 8
+priv const SOUND_LEVEL: u32 = 9
+priv const SOUND_CLEARED: u32 = 10
+priv const SOUND_END: u32 = 11
+
+@derive(Copy, Eq, Show)
+pub enum Phase {
+    /// The level is shown, and nothing moves yet.
+    Ready
+    Playing
+    /// The drop was caught, and another one gets ready.
+    Hurt
+    /// All oxygen is collected.
+    Cleared
+    Ending
+}
+
+/// Somebody on the way from one place to the next, or standing at a place when both are the same.
+@derive(Copy, Eq, Show)
+priv struct Runner {
+    from: u64
+    to: u64
+    /// The last direction, or 0 before the first one.
+    heading: u8
+    /// How far it has come, up to `WAY`.
+    way: i32
+}
+
+@derive(Copy, Eq, Show)
+priv enum Mood {
+    Hunting
+    /// Locked in, until a white cell has eaten it.
+    Locked
+    /// Eaten, and not back yet.
+    Away
+    /// Back, but it can't move or catch anybody yet.
+    Coming
+}
+
+@derive(Copy, Eq, Show)
+priv struct Virus {
+    kind: u8
+    runner: Runner
+    mood: Mood
+    /// Steps since the mood began.
+    time: u32
+    /// How often it has come back in this level.
+    returns: i32
+    /// For a lurker: how long it still rushes, and rests after that.
+    rush: u32
+}
+
+pub struct Game {
+    priv random: std.rand.Rng
+    priv level: u32
+    priv phase: Phase
+    /// Steps since the phase began.
+    priv time: u32
+    /// Steps played in this level.
+    priv played: u32
+    priv spares: u32
+
+    priv vessels: Vessels
+    priv has_oxygen: [bool; 99]
+    /// How much oxygen is left.
+    priv left: u32
+    /// 0 before the first beat and after every second one, and 1 between them.
+    priv beat: u64
+    /// Steps since the last beat.
+    priv beat_time: u32
+
+    priv drop: Runner
+    /// The directions pressed for the next places, the first one first, or 0.
+    priv wishes: [u8; 2]
+    /// Steps since the first of them was pressed.
+    priv wish_age: u32
+    priv viruses: [Virus; 4]
+    /// What each virus is worth that the last beat has locked in.
+    priv worth: u32
+
+    // These only follow from the others.
+    /// How many ways it is to the drop from each place, through open valves only and through all.
+    priv near: [u8; 99]
+    priv near_all: [u8; 99]
+    /// How many ways it is to the nearest place where a lurker waits.
+    priv near_valve: [u8; 99]
+    /// Whether each place is closed off now.
+    priv is_closed: [bool; 99]
+
+    /// Steps since the start, for things that move by themselves.
+    priv age: u32
+}
+
+pub fn new_game(seed: u32) -> Game {
+    let game = Game {
+        random: std.rand.seeded(seed.to_u64())
+        level: 0
+        phase: .Ready
+        time: 0
+        played: 0
+        spares: FIRST_SPARES
+        vessels: LEVELS[0].clone()
+        has_oxygen: [false; 99]
+        left: 0
+        beat: 0
+        beat_time: 0
+        drop: standing(0)
+        wishes: [0; 2]
+        wish_age: 0
+        viruses: [NO_VIRUS; 4]
+        worth: 0
+        near: [FAR; 99]
+        near_all: [FAR; 99]
+        near_valve: [FAR; 99]
+        is_closed: [false; 99]
+        age: 0
+    }
+    start_level(mut game)
+    game
+}
+
+priv const NO_VIRUS: Virus = Virus { kind: NOBODY, runner: Runner { from: 0, to: 0, heading: 0, way: 0 }, mood: .Away, time: 0, returns: 0, rush: 0 }
+
+priv fn standing(place: u64) -> Runner { Runner { from: place, to: place, heading: 0, way: 0 } }
+
+/// Levels cleared so far.
+pub fn Game.level(game: Game) -> u32 { game.level }
+
+pub fn Game.phase(game: Game) -> Phase { game.phase }
+
+priv fn Game.turn(mut game: Game, phase: Phase) {
+    game.phase = phase
+    game.time = 0
+}
+
+priv fn start_level(mut game: Game) {
+    game.vessels = LEVELS[game.level.to_u64() % LEVEL_COUNT].clone()
+    game.has_oxygen = game.vessels.has_oxygen
+    game.left = 0
+    for is_there in game.has_oxygen { if is_there { game.left += 1 } }
+    game.played = 0
+    game.near_valve = distances_all(game.vessels, waiting_places(game.vessels))
+    game.put_all()
+    game.turn(.Ready)
+}
+
+/// Puts everybody where they start, and the valves as they are at first.
+priv fn Game.put_all(mut game: Game) {
+    game.beat = 0
+    game.beat_time = 0
+    game.drop = standing(game.vessels.start)
+    game.wishes = [0; 2]
+    for i in 0..MOST_VIRUSES {
+        let nest = game.vessels.nests[i]
+        game.viruses[i] = Virus { kind: nest.kind, runner: standing(nest.place), mood: .Hunting, ..NO_VIRUS }
+        if game.level == 0 {
+            game.viruses[i].mood = .Away
+            game.viruses[i].time = 0
+        }
+    }
+    game.is_closed = closed_places(game.vessels, game.beat)
+    look_around(mut game)
+}
+
+priv fn distances_all(vessels: Vessels, starts: [bool; 99]) -> [u8; 99] {
+    let ways: [u8; 99] = [0; 99]
+    for place in 0..PLACE_COUNT { ways[place] = all_ways(vessels, place) }
+    distances(ways, starts)
+}
+
+/// The places that are closed off now, in parts that are small enough.
+priv fn closed_places(vessels: Vessels, beat: u64) -> [bool; 99] {
+    let closed: [bool; 99] = [false; 99]
+    let seen: [bool; 99] = [false; 99]
+    for place in 0..PLACE_COUNT {
+        if seen[place] || all_ways(vessels, place) == 0 { continue }
+        let found = distances(vessels.ways[beat], only(place))
+        let count: u64 = 0
+        for way in found { if way != FAR { count += 1 } }
+        for other in 0..PLACE_COUNT {
+            if found[other] == FAR { continue }
+            seen[other] = true
+            closed[other] = count <= MOST_CLOSED
+        }
+    }
+    closed
+}
+
+/// Where lurkers wait: at a valve, but never in a part that gets closed off.
+priv fn waiting_places(vessels: Vessels) -> [bool; 99] {
+    let places = open_places(vessels)
+    for place in 0..PLACE_COUNT { if valves_at(vessels, place) == 0 { places[place] = false } }
+    places
+}
+
+/// The places that are never closed off.
+priv fn open_places(vessels: Vessels) -> [bool; 99] {
+    let (first, second) = (closed_places(vessels, 0), closed_places(vessels, 1))
+    let places: [bool; 99] = [false; 99]
+    for place in 0..PLACE_COUNT { places[place] = all_ways(vessels, place) != 0 && !first[place] && !second[place] }
+    places
+}
+
+/// Works out how far it is to the drop, from everywhere.
+priv fn look_around(mut game: Game) {
+    game.near = distances(game.vessels.ways[game.beat], only(game.drop.to))
+    game.near_all = distances_all(game.vessels, only(game.drop.to))
+}
+
+/// Steps from one beat to the next.
+pub fn Game.beat_steps(game: Game) -> u32 {
+    std.num.max(BEAT_STEPS - std.num.min(game.level * LESS_BEAT_STEPS, BEAT_STEPS), LEAST_BEAT_STEPS)
+}
+
+/// How many steps it is to the next beat.
+pub fn Game.until_beat(game: Game) -> u32 { game.beat_steps() - game.beat_time }
+
+pub fn Game.drop_speed(game: Game) -> i32 {
+    DROP_SPEED + std.num.min(game.level.to_i32(), FASTER_LEVELS) * MORE_DROP_SPEED
+}
+
+/// How far a virus runs in a step now.
+priv fn speed_of(game: Game, virus: Virus) -> i32 {
+    let level = game.level.to_i32()
+    let speed = if level == 0 {
+        let (first, second) = FIRST_VIRUS_SPEEDS
+        first + (second - first) * std.num.min(game.played, EASY_STEPS).to_i32() / EASY_STEPS.to_i32()
+    } else {
+        VIRUS_SPEED + std.num.min(level - 1, FASTER_LEVELS) * MORE_VIRUS_SPEED + std.num.max(level - 1 - FASTER_LEVELS, 0) * LATE_VIRUS_SPEED
+    }
+    speed += virus.returns * BACK_SPEED
+    if virus.kind == LURKER { speed = if virus.rush > REST_STEPS { speed * 5 / 4 } else { speed * 3 / 4 } }
+    std.num.min(speed, game.drop_speed() + MOST_AHEAD)
+}
+
+/// Moves on by one step.
+pub fn Game.advance(mut game: Game, input: kit.Input, mut stage: kit.Stage) {
+    game.age += 1
+    game.time += 1
+    let direction = input.pressed & kit.DIRECTIONS
+    match game.phase {
+        .Ready => {
+            if game.time == 1 { stage.play(SOUND_LEVEL) }
+            if game.time < READY_STEPS && direction == 0 { return }
+            game.turn(.Playing)
+            game.play_step(direction, mut stage)
+        }
+        .Playing => game.play_step(direction, mut stage)
+        .Hurt => {
+            if game.time >= HURT_STEPS {
+                game.put_all()
+                game.turn(.Ready)
+            }
+        }
+        .Cleared => {
+            if game.time >= CLEARED_STEPS {
+                game.level += 1
+                if game.level % LEVELS_PER_DROP == 0 && game.spares < MOST_SPARES { game.spares += 1 }
+                start_level(mut game)
+            }
+        }
+        .Ending => if game.time >= ENDING_STEPS { stage.finish(false) }
+    }
+}
+
+priv fn Game.play_step(mut game: Game, direction: u8, mut stage: kit.Stage) {
+    game.played += 1
+    game.wish_age += 1
+    let target = game.drop.to
+    if direction != 0 { game.add_wish(direction) }
+    game.move_heart(mut stage)
+    game.move_drop(mut stage)
+    if game.left == 0 {
+        game.clear_level(mut stage)
+        return
+    }
+    if game.drop.to != target { look_around(mut game) }
+    for i in 0..MOST_VIRUSES { if game.viruses[i].kind != NOBODY { move_virus(mut game, i, mut stage) } }
+    for virus in game.viruses {
+        if virus.mood is .Hunting && virus.kind != NOBODY && are_near(virus.runner, game.drop) {
+            game.lose_drop(mut stage)
+            return
+        }
+    }
+}
+
+/// Where somebody is, in 256ths of a pixel from the middle of the first place.
+priv fn spot_of(runner: Runner) -> (i32, i32) {
+    let (from, to) = (runner.from.to_i32(), runner.to.to_i32())
+    let (x, y) = (from % 9 * WAY, from / 9 * WAY)
+    (x + (to % 9 - from % 9) * runner.way, y + (to / 9 - from / 9) * runner.way)
+}
+
+priv fn are_near(one: Runner, other: Runner) -> bool {
+    let ((x, y), (other_x, other_y)) = (spot_of(one), spot_of(other))
+    (x - other_x).abs() + (y - other_y).abs() < TOUCH
+}
+
+// ---- The heart ----
+
+/// Counts to the next beat. Then all valves change, and closed parts lock in who is in them.
+priv fn Game.move_heart(mut game: Game, mut stage: kit.Stage) {
+    game.beat_time += 1
+    let left = game.until_beat()
+    if left > 0 {
+        if left <= SOON_STEPS && left % TICK_STEPS == 0 { stage.play(SOUND_TICK) }
+        return
+    }
+    game.beat = 1 - game.beat
+    game.beat_time = 0
+    stage.play(SOUND_BEAT)
+    game.is_closed = closed_places(game.vessels, game.beat)
+    look_around(mut game)
+    let locked: u32 = 0
+    for virus in mut game.viruses {
+        if virus.kind == NOBODY || !(virus.mood is .Hunting) { continue }
+        if !game.is_closed[virus.runner.to] || game.near[virus.runner.to] != FAR { continue }
+        virus.mood = .Locked
+        virus.time = 0
+        locked += 1
+    }
+    if locked == 0 { return }
+    game.worth = VIRUS_POINTS * locked
+    stage.play(SOUND_LOCKED)
+}
+
+// ---- The drop ----
+
+priv fn opposite(direction: u8) -> u8 {
+    match direction {
+        kit.UP => kit.DOWN
+        kit.DOWN => kit.UP
+        kit.LEFT => kit.RIGHT
+        _ => kit.LEFT
+    }
+}
+
+/// Whether the way from a place in a direction is open now.
+pub fn Game.is_open(game: Game, place: u64, direction: u8) -> bool {
+    game.vessels.ways[game.beat][place] & direction != 0
+}
+
+/// Remembers a direction for the next places, or turns back at once.
+priv fn Game.add_wish(mut game: Game, direction: u8) {
+    if game.wishes[0] != 0 && game.wishes[0] != direction && game.wish_age < QUICK_STEPS {
+        // Two quick presses are two turns, one after the other.
+        game.wishes[1] = direction
+        return
+    }
+    game.wishes = [direction, 0]
+    game.wish_age = 0
+    let drop = game.drop
+    if drop.from == drop.to { return }
+    if direction == drop.heading {
+        game.wishes = [0; 2]
+    } else if direction == opposite(drop.heading) && (game.is_open(drop.from, drop.heading) || drop.way * 2 < WAY) {
+        game.drop = Runner { from: drop.to, to: drop.from, heading: direction, way: WAY - drop.way }
+        game.wishes = [0; 2]
+    }
+}
+
+/// Where the drop goes on from a place, or 0 when it has to stop.
+priv fn Game.next_direction(mut game: Game, place: u64) -> u8 {
+    for i in 0u64..2 {
+        let wish = game.wishes[i]
+        if wish == 0 || !game.is_open(place, wish) { continue }
+        game.wishes = [if i == 0 { game.wishes[1] } else { 0 }, 0]
+        return wish
+    }
+    let heading = game.drop.heading
+    if game.is_open(place, heading) { heading } else { 0 }
+}
+
+priv fn Game.move_drop(mut game: Game, mut stage: kit.Stage) {
+    let left = game.drop_speed()
+    while left > 0 {
+        if game.drop.from == game.drop.to {
+            let place = game.drop.to
+            let direction = game.next_direction(place)
+            if direction == 0 { break }
+            game.drop = Runner { from: place, to: next_place(place, direction), heading: direction, way: 0 }
+        }
+        left -= run(mut game.drop, left)
+        if game.drop.from == game.drop.to { game.breathe(game.drop.to, mut stage) }
+    }
+}
+
+/// Moves somebody who is on the way, but not past the next place. Gives how far it went.
+priv fn run(mut runner: Runner, most: i32) -> i32 {
+    let way = std.num.min(most, WAY - runner.way)
+    runner.way += way
+    if runner.way == WAY {
+        runner.from = runner.to
+        runner.way = 0
+    }
+    way
+}
+
+/// Takes the oxygen at a place.
+priv fn Game.breathe(mut game: Game, place: u64, mut stage: kit.Stage) {
+    if !game.has_oxygen[place] { return }
+    game.has_oxygen[place] = false
+    game.left -= 1
+    stage.score += OXYGEN_POINTS
+    stage.play(SOUND_OXYGEN)
+}
+
+// ---- The viruses ----
+
+priv fn move_virus(mut game: Game, i: u64, mut stage: kit.Stage) {
+    let virus = game.viruses[i]
+    virus.time += 1
+    match virus.mood {
+        .Hunting => {
+            virus.rush -= std.num.min(virus.rush, 1)
+            let left = speed_of(game, virus)
+            while left > 0 {
+                if virus.runner.from == virus.runner.to {
+                    let place = virus.runner.to
+                    let direction = game.choose(i, mut virus, mut stage)
+                    if direction == 0 { break }
+                    virus.runner = Runner { from: place, to: next_place(place, direction), heading: direction, way: 0 }
+                }
+                left -= run(mut virus.runner, left)
+            }
+        }
+        .Locked => {
+            // It gets to the place it was running to.
+            if virus.runner.from != virus.runner.to { let _ = run(mut virus.runner, speed_of(game, virus)) }
+            if virus.time >= EATEN_STEPS {
+                let (x, y) = middle_of(virus.runner)
+                stage.score += game.worth
+                stage.show_points(game.worth, x, y - 8)
+                stage.burst(x, y, VIRUS_COLORS[virus.kind.to_u64()], 16)
+                stage.play(if game.worth > VIRUS_POINTS { SOUND_MANY_EATEN } else { SOUND_EATEN })
+                virus.mood = .Away
+                virus.time = 0
+            }
+        }
+        .Away => {
+            let is_first = game.level == 0 && virus.returns == 0
+            if virus.time >= (if is_first { FIRST_AWAY_STEPS } else { AWAY_STEPS }) {
+                virus = Virus { runner: standing(furthest_place(game, i)), mood: .Coming, time: 0, returns: virus.returns + 1, rush: 0, ..virus }
+                stage.play(SOUND_COMING)
+            }
+        }
+        .Coming => {
+            if virus.time >= COMING_STEPS {
+                virus.mood = .Hunting
+                virus.time = 0
+            }
+        }
+    }
+    game.viruses[i] = virus
+}
+
+/// The place furthest from the drop that is never closed off, and where no follower is.
+priv fn furthest_place(game: Game, i: u64) -> u64 {
+    let places = open_places(game.vessels)
+    let best = game.vessels.start
+    let best_way: u8 = 0
+    for place in 0..PLACE_COUNT {
+        if places[place] && game.near_all[place] > best_way && !is_taken(game, i, place) {
+            best = place
+            best_way = game.near_all[place]
+        }
+    }
+    best
+}
+
+/// Where a virus at a place goes next, or 0 when it waits.
+priv fn Game.choose(mut game: Game, i: u64, mut virus: Virus, mut stage: kit.Stage) -> u8 {
+    let place = virus.runner.to
+    if virus.kind == FOLLOWER { return game.chase(place, free_ways(game, i, place)) }
+    if virus.kind == WANDERER { return game.wander(virus.runner) }
+    if virus.rush == 0 && game.near[place] <= RUSH_WAY {
+        virus.rush = RUSH_STEPS + REST_STEPS
+        stage.play(SOUND_RUSH)
+    }
+    if virus.rush > REST_STEPS { return game.chase(place, kit.DIRECTIONS) }
+    let direction = nearer(game.near_valve, all_ways(game.vessels, place), place)
+    if game.is_open(place, direction) { direction } else { 0 }
+}
+
+/// The direction that leads nearer, or 0 when none does.
+priv fn nearer(near: [u8; 99], ways: u8, place: u64) -> u8 {
+    let best: u8 = 0
+    let best_way = near[place]
+    for direction in SIDES {
+        if ways & direction == 0 { continue }
+        let way = near[next_place(place, direction)]
+        if way < best_way {
+            best = direction
+            best_way = way
+        }
+    }
+    best
+}
+
+/// Whether another follower is at a place or on its way there.
+priv fn is_taken(game: Game, i: u64, place: u64) -> bool {
+    for other in 0..MOST_VIRUSES {
+        let virus = game.viruses[other]
+        if other != i && virus.kind == FOLLOWER && virus.runner.to == place && (virus.mood is .Hunting || virus.mood is .Coming) { return true }
+    }
+    false
+}
+
+/// The directions from a place that lead to no other follower. So two of them never run as one.
+priv fn free_ways(game: Game, i: u64, place: u64) -> u8 {
+    let free: u8 = 0
+    for direction in SIDES {
+        if all_ways(game.vessels, place) & direction != 0 && !is_taken(game, i, next_place(place, direction)) { free |= direction }
+    }
+    free
+}
+
+/// The shortest way to the drop, out of some directions. Without an open one, it goes as if all valves
+/// were open, and waits at the first closed one.
+priv fn Game.chase(game: Game, place: u64, free: u8) -> u8 {
+    let drop = game.drop
+    // At the place that the drop runs to, it goes on to meet it.
+    let direction = if place == drop.to { if drop.from == drop.to { 0 } else { opposite(drop.heading) & free } }
+        else if game.near[place] != FAR { nearer(game.near, game.vessels.ways[game.beat][place] & free, place) }
+        else { nearer(game.near_all, all_ways(game.vessels, place) & free, place) }
+    if game.is_open(place, direction) { direction } else { 0 }
+}
+
+/// Mostly straight on, and never back without a reason.
+priv fn Game.wander(mut game: Game, runner: Runner) -> u8 {
+    let back = opposite(runner.heading)
+    let ways = game.vessels.ways[game.beat][runner.to]
+    let goes_straight = ways & runner.heading != 0
+    if goes_straight && game.random.below(TURN_CHANCE) != 0 { return runner.heading }
+    let sides: u64 = 0
+    for direction in SIDES { if ways & direction != 0 && direction != back && direction != runner.heading { sides += 1 } }
+    if sides == 0 { return if goes_straight { runner.heading } else { ways & back } }
+    let skip = game.random.below(sides)
+    for direction in SIDES {
+        if ways & direction == 0 || direction == back || direction == runner.heading { continue }
+        if skip == 0 { return direction }
+        skip -= 1
+    }
+    0
+}
+
+// ---- Beginnings and ends ----
+
+priv fn Game.lose_drop(mut game: Game, mut stage: kit.Stage) {
+    let (x, y) = middle_of(game.drop)
+    stage.shake(24)
+    stage.burst(x, y, kit.RED, 34)
+    if game.spares == 0 {
+        stage.play(SOUND_END)
+        game.turn(.Ending)
+        return
+    }
+    game.spares -= 1
+    stage.play(SOUND_HURT)
+    game.turn(.Hurt)
+}
+
+priv fn Game.clear_level(mut game: Game, mut stage: kit.Stage) {
+    stage.score += LEVEL_POINTS
+    stage.show_points(LEVEL_POINTS, 72, 78)
+    stage.play(SOUND_CLEARED)
+    game.turn(.Cleared)
+}
+
+/// Adds everything that decides what happens next.
+priv fn add_state(game: Game, mut hash: kit.Hash) {
+    // A copy, since asking for a number moves the real one on.
+    let random = game.random.clone()
+    hash.add(random.next())
+    hash.add(game.level.to_u64() << 32 | game.time.to_u64())
+    hash.add(match game.phase { .Ready => 0, .Playing => 1, .Hurt => 2, .Cleared => 3, .Ending => 4 })
+    hash.add(game.spares.to_u64() << 32 | game.played.to_u64())
+    let oxygen: u64 = 0
+    for place in 0..PLACE_COUNT {
+        oxygen = oxygen << 1 | (if game.has_oxygen[place] { 1 } else { 0 })
+        if place % 50 == 49 || place == PLACE_COUNT - 1 {
+            hash.add(oxygen)
+            oxygen = 0
+        }
+    }
+    hash.add(game.beat << 32 | game.beat_time.to_u64())
+    add_runner(game.drop, mut hash)
+    hash.add(game.wishes[0].to_u64() << 40 | game.wishes[1].to_u64() << 32 | game.wish_age.to_u64())
+    for virus in game.viruses {
+        add_runner(virus.runner, mut hash)
+        let mood: u64 = match virus.mood { .Hunting => 0, .Locked => 1, .Away => 2, .Coming => 3 }
+        hash.add(virus.kind.to_u64() << 40 | mood << 32 | virus.time.to_u64())
+        hash.add(virus.returns.to_u64() << 32 | virus.rush.to_u64())
+    }
+    hash.add(game.worth.to_u64() << 32 | game.age.to_u64())
+}
+
+priv fn add_runner(runner: Runner, mut hash: kit.Hash) {
+    hash.add(runner.from << 48 | runner.to << 32 | runner.heading.to_u64() << 24 | runner.way.to_u64())
+}
+
+/// Where somebody is on the screen.
+priv fn middle_of(runner: Runner) -> (i32, i32) {
+    let (x, y) = spot_of(runner)
+    (x / PIXEL + 8, y / PIXEL + kit.BAR_HEIGHT + 8)
+}

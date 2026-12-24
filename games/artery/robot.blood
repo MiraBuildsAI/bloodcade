@@ -1,0 +1,88 @@
+/// A robot that thinks ahead. It plays for tests and measurements.
+///
+/// On every way it plays on with a few copies of the game, each with other turns, and then takes the
+/// first turn of the best one. A copy first turns by chance up to 15 times, and then always goes for the
+/// nearest oxygen.
+namespace artery
+
+/// How many copies it plays, and for how many steps.
+priv const ROBOT_PLANS: u64 = 24
+priv const ROBOT_STEPS: u32 = 220
+/// What losing a drop costs it, in points.
+priv const ROBOT_LOSS: i64 = 4000
+
+/// The buttons to hold in the next step: at most one short press on each way.
+priv fn robot_buttons(game: Game, mut random: std.rand.Rng) -> u8 {
+    let is_running = game.phase is .Playing || game.phase is .Ready && game.time > 30
+    let drop = game.drop
+    if drop.from == drop.to {
+        if game.age % 8 != 0 { return 0 }
+    } else {
+        let past_half = drop.way - WAY / 2
+        if past_half < 0 || past_half >= game.drop_speed() { return 0 }
+    }
+    if !is_running || game.wish_age < QUICK_STEPS { return 0 }
+    let best: u8 = 0
+    let best_worth = std.i64.MIN
+    for plan in 0..ROBOT_PLANS {
+        // Every fourth plan has no turns of its own, and the others have up to 15.
+        let turns = random.next()
+        let (first, worth) = try_turns(game, turns, plan % 4 * 5)
+        if worth > best_worth {
+            best = first
+            best_worth = worth
+        }
+    }
+    let next = if game.wishes[0] != 0 { game.wishes[0] } else if game.is_open(drop.to, drop.heading) { drop.heading } else { 0 }
+    if best == next { 0 } else { best }
+}
+
+/// Plays on with a copy. It starts with `count` turns out of `turns`, four bits for each. Gives the first
+/// direction, and how good it was.
+priv fn try_turns(game: Game, turns: u64, count: u64) -> (u8, i64) {
+    let copy = game.clone()
+    let stage = kit.Stage.new(0)
+    let first: u8 = 0
+    let place = PLACE_COUNT
+    let passed: u64 = 0
+    for step in 0..ROBOT_STEPS {
+        if copy.drop.to != place {
+            place = copy.drop.to
+            let direction = if passed < count { any_way(copy, (turns >> passed * 4 & 15).to_u8()) } else { way_to_oxygen(copy) }
+            if passed == 0 { first = direction }
+            copy.wishes = [direction, 0]
+            passed += 1
+        }
+        copy.advance(kit.Input { held: 0, pressed: 0 }, mut stage)
+        if copy.phase is .Hurt || copy.phase is .Ending { return (first, stage.score.to_i64() - ROBOT_LOSS + step.to_i64() * 8) }
+        if copy.phase is .Cleared { return (first, stage.score.to_i64() * 4 + (ROBOT_STEPS - step).to_i64()) }
+    }
+    // Of two that are worth the same, the one nearer to oxygen is better.
+    let near = distances_all(copy.vessels, copy.has_oxygen)[copy.drop.to]
+    (first, stage.score.to_i64() * 4 - near.to_i64())
+}
+
+/// One of the open ways from the next place. It seldom goes back.
+priv fn any_way(game: Game, number: u8) -> u8 {
+    let place = game.drop.to
+    let back = opposite(game.drop.heading)
+    let ways = game.vessels.ways[game.beat][place]
+    if number < 15 && ways != back { ways &= ~back }
+    let count = ways.to_u64().popcount()
+    if count == 0 { return 0 }
+    let skip = number.to_u64() % count
+    for direction in SIDES {
+        if ways & direction == 0 { continue }
+        if skip == 0 { return direction }
+        skip -= 1
+    }
+    0
+}
+
+/// The way to the nearest oxygen from the next place, as if all valves were open.
+priv fn way_to_oxygen(game: Game) -> u8 {
+    let place = game.drop.to
+    let near = distances(game.vessels.ways[game.beat], game.has_oxygen)
+    if near[place] != FAR { return nearer(near, game.vessels.ways[game.beat][place], place) }
+    nearer(distances_all(game.vessels, game.has_oxygen), all_ways(game.vessels, place), place)
+}

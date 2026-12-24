@@ -1,0 +1,496 @@
+namespace artery
+
+/// How a test plays.
+@derive(Copy)
+priv enum Player {
+    /// Presses anything at any time.
+    Wild
+    /// Goes for the nearest oxygen and doesn't see the viruses, with a mistake now and then.
+    Hungry
+    /// Thinks ahead, as well as the robot can.
+    Careful
+    /// Does nothing at all.
+    Asleep
+}
+
+priv fn press(player: Player, game: Game, held: u8, mut random: std.rand.Rng) -> u8 {
+    match player {
+        .Careful => robot_buttons(game, mut random)
+        .Wild => if random.below(12) == 0 { random.next().to_u8() & 127 } else { held }
+        .Hungry => {
+            if held != 0 || game.drop.way * 2 > WAY || random.below(6) != 0 { return 0 }
+            if random.below(20) == 0 { return SIDES[random.below(4)] }
+            let way = way_to_oxygen(game)
+            if way == game.drop.heading { 0 } else { way }
+        }
+        .Asleep => 0
+    }
+}
+
+/// A new game that starts in some level. The first one is 0.
+priv fn game_at(level: u32, seed: u32) -> Game {
+    let game = new_game(seed)
+    game.level = level
+    start_level(mut game)
+    game
+}
+
+/// Plays one game next to the slow model, from some level on, and gives the game as it was in the end.
+/// `locked[2]` counts how often a beat has locked in two at once, and so on.
+priv fn play_beside_model(player: Player, level: u32, seed: u64, max_steps: u64, mut locked: [u32; 5]) -> Game {
+    let random = std.rand.seeded(seed)
+    let game = game_at(level, seed.to_u32())
+    let stage = kit.Stage.new(1)
+    let model = new_model(seed.to_u32(), level.to_i32() + 1)
+    // The page lets only one button go down in a step, so every player goes through it too.
+    let buttons = kit.Buttons.new()
+    let held: u8 = 0
+    let before: u8 = 0
+    check_model(model, game, stage)
+    for _ in 0..max_steps {
+        held = press(player, game, held, mut random)
+        buttons.set(.Keyboard, held)
+        let down = buttons.take_step() & kit.GAME_BUTTONS
+        game.advance(kit.Input { held: down, pressed: down & ~before }, mut stage)
+        advance_model(mut model, down & ~before)
+        before = down
+        check_model(model, game, stage)
+        if game.phase is .Playing && game.beat_time == 0 {
+            let count: u64 = 0
+            for virus in game.viruses { if virus.mood is .Locked && virus.time == 1 { count += 1 } }
+            locked[count] += 1
+        }
+        if stage.is_over() { break }
+    }
+    game
+}
+
+test "wild players: every step is what the slow rules say" (seed: u64) {
+    let locked: [u32; 5] = [0; 5]
+    for i in 0..28 { let _ = play_beside_model(.Wild, (i % 14).to_u32(), seed * 1000 + i, 20_000, mut locked) }
+    assert locked[1] + locked[2] > 0
+}
+
+test "hungry players: every step is what the slow rules say" (seed: u64) {
+    let locked: [u32; 5] = [0; 5]
+    for i in 0..42 { let _ = play_beside_model(.Hungry, (i % 14).to_u32(), seed * 1000 + i, 20_000, mut locked) }
+    assert locked[1] > 5
+}
+
+test "somebody who does nothing: every step is what the slow rules say" {
+    let locked: [u32; 5] = [0; 5]
+    for level in 0u32..14 {
+        let game = play_beside_model(.Asleep, level, 3, 40_000, mut locked)
+        assert game.phase is .Ending
+    }
+}
+
+test "careful robots: every step is what the slow rules say, and every level can be cleared" {
+    let locked: [u32; 5] = [0; 5]
+    for level in 0u32..LEVEL_COUNT.to_u32() {
+        // Not every robot gets through every level, but soon one does.
+        for i in 0..40 {
+            let game = play_beside_model(.Careful, level, i, 6_000, mut locked)
+            if game.level > level { break }
+            assert i < 39
+        }
+    }
+    assert locked[1] > 20 && locked[2] > 5
+}
+
+test "a careful robot gets through the first six levels, all in one game" {
+    let locked: [u32; 5] = [0; 5]
+    for seed in 1..=2 {
+        let game = play_beside_model(.Careful, 0, seed, 26_000, mut locked)
+        assert game.level() >= 6
+    }
+}
+
+test "the first level is gentle: careless players get through it, and nobody loses early" {
+    let done: u32 = 0
+    for seed in 0..200 {
+        let random = std.rand.seeded(seed)
+        let game = new_game(seed.to_u32())
+        let stage = kit.Stage.new(1)
+        for step in 0..7200 {
+            let pressed = press(.Hungry, game, 0, mut random)
+            game.advance(kit.Input { held: pressed, pressed }, mut stage)
+            // Nobody comes near the drop in the first quarter of a minute, and nobody is out in the first one.
+            assert step > 900 || game.spares == FIRST_SPARES
+            assert step > 3600 || !(game.phase is .Ending)
+            if game.level > 0 || game.phase is .Ending { break }
+        }
+        if game.level > 0 { done += 1 }
+    }
+    assert done >= 190
+}
+
+// ---- One rule at a time ----
+
+/// Two chambers with four valves around the middle, and nobody else there.
+///
+/// The numbers of the places: 0 to 8 in the first row, 9 to 17 in the second one, and so on.
+priv const QUIET: Vessels = read_vessels("""
+    o-o-o-o-o-o-o-o-o
+    |...............|
+    o...............o
+    |...............|
+    o-o-o-o-o-o-o-o-o
+    |.|...........|.|
+    o-o1o-o-o-o-o1o-o
+    |.|.|.......|.|.|
+    o-o.o-o-o-o-o.o-o
+    |.|...........|.|
+    o-o-o-o-D-o-o-o-o
+    |.|...........|.|
+    o-o2o-o-o-o-o2o-o
+    |.|.|.......|.|.|
+    o-o.o-o-o-o-o.o-o
+    |.|...........|.|
+    o-o-o-o-o-o-o-o-o
+    |...............|
+    o...............o
+    |...............|
+    o-o-o-o-o-o-o-o-o
+    """)
+
+/// A game in these vessels that has just begun, in the second level.
+priv fn quiet_game() -> (Game, kit.Stage) {
+    let game = game_at(1, 1)
+    game.vessels = QUIET.clone()
+    game.has_oxygen = QUIET.has_oxygen
+    game.left = 80
+    game.near_valve = distances_all(QUIET, waiting_places(QUIET))
+    game.viruses = [NO_VIRUS; 4]
+    game.drop = standing(QUIET.start)
+    game.is_closed = closed_places(QUIET, 0)
+    game.phase = .Playing
+    (game, kit.Stage.new(1))
+}
+
+priv fn virus_at(kind: u8, place: u64) -> Virus { Virus { kind, runner: standing(place), mood: .Hunting, ..NO_VIRUS } }
+
+priv fn tap(mut game: Game, mut stage: kit.Stage, button: u8) {
+    game.advance(kit.Input { held: button, pressed: button }, mut stage)
+}
+
+priv fn wait(mut game: Game, mut stage: kit.Stage, steps: u32) {
+    for _ in 0..steps { tap(mut game, mut stage, 0) }
+}
+
+/// Waits until the drop comes to a place.
+priv fn wait_for(mut game: Game, mut stage: kit.Stage, place: u64) {
+    for _ in 0..1000 {
+        if game.drop.from == place { return }
+        tap(mut game, mut stage, 0)
+    }
+    assert false
+}
+
+/// Waits until right after the next beat.
+priv fn wait_beat(mut game: Game, mut stage: kit.Stage) {
+    wait(mut game, mut stage, game.until_beat())
+    assert game.beat_time == 0
+}
+
+test "a level starts by itself, or at the first press" {
+    let (game, stage) = (new_game(1), kit.Stage.new(1))
+    wait(mut game, mut stage, READY_STEPS - 1)
+    assert game.phase is .Ready && game.beat_time == 0
+    tap(mut game, mut stage, 0)
+    assert game.phase is .Playing
+    game = new_game(1)
+    tap(mut game, mut stage, kit.LEFT)
+    assert game.phase is .Playing && game.drop.heading == kit.LEFT
+}
+
+test "the drop runs on until a wall stops it, and takes the oxygen on its way" {
+    let (game, stage) = quiet_game()
+    tap(mut game, mut stage, kit.LEFT)
+    wait(mut game, mut stage, 200)
+    assert game.drop == Runner { from: 45, to: 45, heading: kit.LEFT, way: 0 }
+    assert stage.score == 4 * OXYGEN_POINTS && game.left == 76
+}
+
+test "a press that comes too early counts at the next corner" {
+    let (game, stage) = quiet_game()
+    tap(mut game, mut stage, kit.LEFT)
+    // There's no way up before place 46.
+    tap(mut game, mut stage, kit.UP)
+    wait_for(mut game, mut stage, 46)
+    assert game.drop.to == 37 && game.drop.heading == kit.UP
+    // Pressing where it goes anyway takes a wish back.
+    wait_for(mut game, mut stage, 37)
+    tap(mut game, mut stage, kit.LEFT)
+    wait(mut game, mut stage, QUICK_STEPS)
+    tap(mut game, mut stage, kit.UP)
+    assert game.wishes == [0u8; 2] && game.drop.to == 28
+}
+
+test "two quick presses are two turns, one after the other" {
+    let (game, stage) = quiet_game()
+    tap(mut game, mut stage, kit.LEFT)
+    wait_for(mut game, mut stage, 47)
+    tap(mut game, mut stage, kit.UP)
+    tap(mut game, mut stage, kit.LEFT)
+    wait_for(mut game, mut stage, 37)
+    assert game.drop.to == 36 && game.wishes == [0u8; 2]
+    // A slow second press replaces the first one.
+    let (other, other_stage) = quiet_game()
+    tap(mut other, mut other_stage, kit.LEFT)
+    tap(mut other, mut other_stage, kit.UP)
+    wait(mut other, mut other_stage, QUICK_STEPS)
+    tap(mut other, mut other_stage, kit.DOWN)
+    assert other.wishes == [kit.DOWN, 0]
+}
+
+test "the drop turns back at once" {
+    let (game, stage) = quiet_game()
+    tap(mut game, mut stage, kit.LEFT)
+    wait(mut game, mut stage, 5)
+    let (x, _) = spot_of(game.drop)
+    tap(mut game, mut stage, kit.RIGHT)
+    assert game.drop.heading == kit.RIGHT && game.drop.to == 49
+    assert spot_of(game.drop).0 == x + game.drop_speed() || game.drop.from == 49
+}
+
+/// The drop on its way through the valve between places 28 and 29, that closes with the next step.
+priv fn game_in_valve(way: i32) -> (Game, kit.Stage) {
+    let (game, stage) = quiet_game()
+    game.drop = Runner { from: 28, to: 29, heading: kit.RIGHT, way }
+    game.beat_time = game.beat_steps() - 1
+    (game, stage)
+}
+
+test "whoever is on the way through a valve when it closes gets to the other side" {
+    let (game, stage) = game_in_valve(100)
+    game.viruses[0] = Virus { runner: Runner { from: 34, to: 33, heading: kit.LEFT, way: 100 }, ..virus_at(WANDERER, 34) }
+    tap(mut game, mut stage, 0)
+    assert game.beat == 1 && !game.is_open(28, kit.RIGHT)
+    wait_for(mut game, mut stage, 29)
+    assert game.is_closed[29]
+    // Both are in now, so nobody is locked in.
+    assert game.viruses[0].mood is .Hunting && game.viruses[0].runner.way > 100
+}
+
+test "back through a closed valve goes only up to the middle" {
+    let (game, stage) = game_in_valve(WAY / 2 - 300)
+    tap(mut game, mut stage, 0)
+    tap(mut game, mut stage, kit.LEFT)
+    assert game.drop.to == 28
+    let (other, other_stage) = game_in_valve(WAY / 2 - game.drop_speed())
+    tap(mut other, mut other_stage, 0)
+    assert other.drop.way == WAY / 2
+    tap(mut other, mut other_stage, kit.LEFT)
+    assert other.drop.to == 29
+    // It turns back at the next place then.
+    assert other.wishes == [kit.LEFT, 0]
+}
+
+test "a virus that is locked in gets eaten, and comes back far away and faster" {
+    let (game, stage) = quiet_game()
+    game.viruses[0] = virus_at(WANDERER, 31)
+    let speed = speed_of(game, game.viruses[0])
+    game.beat_time = game.beat_steps() - 1
+    tap(mut game, mut stage, 0)
+    assert game.viruses[0].mood is .Locked && stage.score == 0
+    wait(mut game, mut stage, EATEN_STEPS - 2)
+    assert game.viruses[0].mood is .Locked
+    tap(mut game, mut stage, 0)
+    assert game.viruses[0].mood is .Away && stage.score == VIRUS_POINTS
+    wait(mut game, mut stage, AWAY_STEPS - 1)
+    assert game.viruses[0].mood is .Away
+    tap(mut game, mut stage, 0)
+    assert game.viruses[0].mood is .Coming && game.near_all[game.viruses[0].runner.to] == 13
+    // It can't catch anybody yet, even right on top of the drop.
+    game.viruses[0].runner = game.drop
+    wait(mut game, mut stage, COMING_STEPS - 1)
+    assert game.phase is .Playing
+    game.viruses[0].runner = standing(0)
+    tap(mut game, mut stage, 0)
+    assert game.viruses[0].mood is .Hunting && speed_of(game, game.viruses[0]) == speed + BACK_SPEED
+}
+
+test "in the first level the virus comes late, but only the first time" {
+    let (game, stage) = (new_game(1), kit.Stage.new(1))
+    game.phase = .Playing
+    wait(mut game, mut stage, FIRST_AWAY_STEPS - 1)
+    assert game.viruses[0].mood is .Away
+    tap(mut game, mut stage, 0)
+    assert game.viruses[0].mood is .Coming
+    game.viruses[0].mood = .Away
+    game.viruses[0].time = 0
+    wait(mut game, mut stage, AWAY_STEPS - 1)
+    assert game.viruses[0].mood is .Away
+    tap(mut game, mut stage, 0)
+    assert game.viruses[0].mood is .Coming
+}
+
+test "two that are locked in by the same beat are worth four times as much, and three nine times" {
+    for count in 1u32..=3 {
+        let (game, stage) = quiet_game()
+        for i in 0..count.to_u64() { game.viruses[i] = virus_at(FOLLOWER, 30 + i) }
+        game.beat_time = game.beat_steps() - 1
+        wait(mut game, mut stage, EATEN_STEPS)
+        assert stage.score == VIRUS_POINTS * count * count
+    }
+}
+
+test "nobody is locked in together with the drop, nor outside" {
+    let (game, stage) = quiet_game()
+    game.drop = standing(29)
+    game.viruses[0] = virus_at(FOLLOWER, 33)
+    game.viruses[1] = virus_at(FOLLOWER, 8)
+    game.beat_time = game.beat_steps() - 1
+    tap(mut game, mut stage, 0)
+    assert game.is_closed[33] && !game.is_closed[8]
+    assert game.viruses[0].mood is .Hunting && game.viruses[1].mood is .Hunting
+}
+
+test "a follower comes along the shortest open way" {
+    let (game, stage) = quiet_game()
+    game.viruses[0] = virus_at(FOLLOWER, 4)
+    // Four to the side, and then down: 4, 3, 2, 1, 0 or the other way round.
+    let far = game.near_all[4]
+    look_around(mut game)
+    far = game.near[4]
+    for _ in 0..2000 {
+        if game.phase is .Hurt { break }
+        let place = game.viruses[0].runner.to
+        tap(mut game, mut stage, 0)
+        if game.viruses[0].runner.to != place { assert game.near[game.viruses[0].runner.to] + 1 == game.near[place] || game.beat_time == 0 }
+    }
+    assert game.phase is .Hurt && far > 8
+}
+
+test "followers keep apart: the second one takes another way that is as short, or waits" {
+    let (game, stage) = quiet_game()
+    // From place 4 it's as far on both sides.
+    game.viruses[0] = virus_at(FOLLOWER, 4)
+    game.viruses[1] = virus_at(FOLLOWER, 4)
+    look_around(mut game)
+    tap(mut game, mut stage, 0)
+    assert game.viruses[0].runner.to == 3 && game.viruses[1].runner.to == 5
+    // From place 1 there's only one way.
+    game.viruses[0] = virus_at(FOLLOWER, 2)
+    game.viruses[1] = virus_at(FOLLOWER, 3)
+    tap(mut game, mut stage, 0)
+    assert game.viruses[0].runner.to == 1 && game.viruses[1].runner.to == 2
+    game.viruses[1].runner = Runner { from: 3, to: 2, heading: kit.LEFT, way: WAY - 1 }
+    tap(mut game, mut stage, 0)
+    assert game.viruses[1].runner == Runner { heading: kit.LEFT, ..standing(2) }
+}
+
+test "a lurker waits at a valve until the drop is near, rushes, and has to rest then" {
+    let (game, stage) = quiet_game()
+    game.viruses[0] = virus_at(LURKER, 0)
+    game.drop = standing(80)
+    game.has_oxygen[80] = false
+    wait(mut game, mut stage, 1200)
+    let place = game.viruses[0].runner.to
+    assert game.viruses[0].runner == Runner { heading: game.viruses[0].runner.heading, ..standing(place) }
+    assert valves_at(QUIET, place) != 0 && game.viruses[0].rush == 0
+    // The drop comes near, and is gone again.
+    game.drop = standing(place - 9)
+    look_around(mut game)
+    tap(mut game, mut stage, 0)
+    assert game.viruses[0].rush == RUSH_STEPS + REST_STEPS && game.viruses[0].runner.to != place
+    game.drop = standing(80)
+    look_around(mut game)
+    wait(mut game, mut stage, RUSH_STEPS + REST_STEPS - 1)
+    assert game.viruses[0].rush == 1
+    // The rush ends on time, even right beside the drop.
+    game.drop = standing(place - 9)
+    look_around(mut game)
+    game.viruses[0] = Virus { rush: REST_STEPS + 1, ..virus_at(LURKER, place) }
+    tap(mut game, mut stage, 0)
+    assert game.viruses[0].runner == standing(place)
+    game.viruses[0].rush = REST_STEPS + 2
+    tap(mut game, mut stage, 0)
+    assert game.viruses[0].runner.to == place - 9
+    // It's slower than the others when it walks, and faster when it rushes.
+    let virus = virus_at(LURKER, 0)
+    let speed = speed_of(game, virus_at(FOLLOWER, 0))
+    assert speed_of(game, virus) == speed * 3 / 4 && speed_of(game, Virus { rush: 200, ..virus }) == speed * 5 / 4
+}
+
+test "a wanderer never turns back while there is another way" {
+    let game = game_at(1, 5)
+    let stage = kit.Stage.new(1)
+    game.phase = .Playing
+    let virus = virus_at(WANDERER, 0)
+    let turns: u32 = 0
+    for step in 0..40_000 {
+        let before = virus.runner
+        if step % 300 == 0 { game.beat = 1 - game.beat }
+        game.viruses[0] = virus
+        move_virus(mut game, 0, mut stage)
+        virus = game.viruses[0]
+        if before.heading == 0 || virus.runner.heading == before.heading { continue }
+        turns += 1
+        let ways = game.vessels.ways[game.beat][virus.runner.from]
+        assert virus.runner.heading != opposite(before.heading) || ways == virus.runner.heading
+    }
+    assert turns > 200
+}
+
+test "a lost drop leaves the oxygen as it is, and everybody starts again" {
+    let game = game_at(4, 1)
+    let stage = kit.Stage.new(1)
+    let first = game.clone()
+    tap(mut game, mut stage, kit.LEFT)
+    wait(mut game, mut stage, 60)
+    let left = game.left
+    game.viruses[2].runner = game.drop
+    tap(mut game, mut stage, 0)
+    assert game.phase is .Hurt && game.spares == FIRST_SPARES - 1
+    wait(mut game, mut stage, HURT_STEPS)
+    assert game.phase is .Ready && game.left == left && left < first.left
+    assert game.drop == first.drop && game.viruses == first.viruses && game.beat == 0 && game.beat_time == 0
+    // The last one ends the game.
+    game.spares = 0
+    game.phase = .Playing
+    game.viruses[2].runner = game.drop
+    tap(mut game, mut stage, 0)
+    assert game.phase is .Ending && !stage.is_over()
+    wait(mut game, mut stage, ENDING_STEPS)
+    assert stage.is_over()
+}
+
+test "the last oxygen ends the level, and every third level brings a drop" {
+    let game = new_game(1)
+    let stage = kit.Stage.new(1)
+    for level in 1u32..=13 {
+        game.phase = .Playing
+        game.has_oxygen = only(game.drop.to - 1)
+        game.left = 1
+        let score = stage.score
+        tap(mut game, mut stage, kit.LEFT)
+        wait(mut game, mut stage, 30)
+        assert game.phase is .Cleared && stage.score == score + OXYGEN_POINTS + LEVEL_POINTS
+        if level == 9 { game.spares = 0 }
+        wait(mut game, mut stage, CLEARED_STEPS)
+        assert game.level() == level && game.phase is .Ready && game.left > 70
+        // Two at first, and never more than three.
+        assert game.spares == (if level < 3 { 2 } else if level < 9 { 3 } else if level < 12 { 1 } else { 2 })
+    }
+}
+
+test "every level is a little faster than the one before" {
+    let before = new_game(1)
+    let kinds = [FOLLOWER, LURKER, WANDERER]
+    for level in 1u32..60 {
+        let game = game_at(level, 1)
+        assert game.beat_steps() <= before.beat_steps() && game.beat_steps() >= LEAST_BEAT_STEPS
+        assert game.drop_speed() >= before.drop_speed()
+        for kind in kinds {
+            let virus = virus_at(kind, 0)
+            // At the start of a level the drop is faster than those who follow it, for a long time.
+            let speed = speed_of(game, virus)
+            assert speed >= speed_of(before, virus) && (level > 20 || speed < game.drop_speed())
+            // However often they come back, they are never much faster than the drop.
+            assert speed_of(game, Virus { returns: 50, rush: 300, ..virus }) == game.drop_speed() + MOST_AHEAD
+        }
+        before = game
+    }
+}

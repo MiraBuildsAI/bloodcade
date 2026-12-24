@@ -1,0 +1,402 @@
+/// The vessels of Artery, as text. A level has 9 places beside each other and 11 below each other, with
+/// the ways between them:
+///
+/// - `o` is a place with oxygen, and `.` is nothing at all,
+/// - `-` and `|` are ways that are always open,
+/// - `1` is a valve that is open at first, and `2` one that is closed at first. Each heartbeat closes
+///   the open ones and opens the others,
+/// - `D` is where the drop starts,
+/// - `f`, `l` and `w` are where a follower, a lurker and a wanderer start.
+///
+/// The tests check every level: there is never a dead end, valves close off small parts only and not
+/// for good, and the viruses start far away. A wrong letter or a way to nowhere stops the build.
+namespace artery
+
+pub const COLUMNS: u64 = 9
+pub const ROWS: u64 = 11
+pub const PLACE_COUNT: u64 = 99
+pub const LEVEL_COUNT: u64 = 10
+
+priv struct Level { name: str, rows: str }
+
+/// From the toe up to the heart.
+priv const LEVEL_TEXTS: [Level; 10] = [
+    Level { name: "TOE", rows: """
+        o-o-o-o-o-o-o-o-o
+        |.|.....|.....|.|
+        o-o.....o.....o-o
+        |.|.....|.....|.|
+        o-o-o-o-f-o-o-o-o
+        |.|...........|.|
+        o-o...........o-o
+        |.|...........|.|
+        o-o.o-o-o-o-o.o-o
+        |.|.|.......|.|.|
+        o-o1o.......o1o-o
+        |.|.|.......|.|.|
+        o-o.o-o-o-o-o.o-o
+        |.|...........|.|
+        o-o...........o-o
+        |.|...........|.|
+        o-o-o-o-o-o-o-o-o
+        |.|.....|.....|.|
+        o-o.....o.....o-o
+        |.|.....|.....|.|
+        o-o-o-o-D-o-o-o-o
+        """ }
+    Level { name: "KNEE", rows: """
+        o-o-o-o-o-o-o-o-o
+        |...|...|...|...|
+        o...o...o...o...o
+        |...|...|...|...|
+        o-o-o-o-f-o-o-o-o
+        |.....|...|.....|
+        o.....o...o.....o
+        |.....|...|.....|
+        w.o-o.o-o-o.o-o.o
+        |.|.|.|.|.|.|.|.|
+        o1o.o1o.o.o2o.o2o
+        |.|.|.|.|.|.|.|.|
+        o.o-o.o-o-o.o-o.o
+        |.....|...|.....|
+        o.....o...o.....o
+        |.....|...|.....|
+        o-o-o-o-o-o-o-o-o
+        |...|...|...|...|
+        o...o...o...o...o
+        |...|...|...|...|
+        o-o-o-o-D-o-o-o-o
+        """ }
+    Level { name: "HIP", rows: """
+        o-o-o-o-w-o-o-o-o
+        |...|.......|...|
+        o...o1o-o-o1o...o
+        |...|.|.|.|.|...|
+        o-o-o.o-o-o.o-o-o
+        |...|...1...|...|
+        l...o-o-o-o-o...o
+        |...|...|...|...|
+        o-o-o...o...o-o-o
+        ..|.....|.....|..
+        ..o-o-o-o-o-o-o..
+        ..|.....|.....|..
+        o-o-o...o...o-o-o
+        |...|...|...|...|
+        o...o-o-o-o-o...o
+        |...|...2...|...|
+        o-o-o.o-o-o.o-o-o
+        |...|.|.|.|.|...|
+        o...o2o-o-o2o...o
+        |...|.......|...|
+        o-o-o-o-D-o-o-o-o
+        """ }
+    Level { name: "KIDNEYS", rows: """
+        o-o-o-o-f-o-o-o-o
+        |.....|.|.|.....|
+        o.....o-o-o.....o
+        |.....|.|.|.....|
+        o-o-o-o-f-o-o-o-o
+        |.....|...|.....|
+        o.o-o.o...o.o-o.o
+        |.|.|.|...|.|.|.|
+        o.o.o1o-o-o1o.o.o
+        |.|.|.|.|.|.|.|.|
+        o1o-o.o.o.o.o-o1o
+        |.|.|.|.|.|.|.|.|
+        o.o.o1o-o-o1o.o.o
+        |.|.|.|...|.|.|.|
+        o.o-o.o...o.o-o.o
+        |.....|...|.....|
+        o-o-o-o-o-o-o-o-o
+        |.....|.|.|.....|
+        o.....o-o-o.....o
+        |.....|.|.|.....|
+        o-o-o-o-D-o-o-o-o
+        """ }
+    Level { name: "LIVER", rows: """
+        o-o-o-o-f-o-o-o-o
+        |.....1.....1...|
+        o.o-o-o-o-o-o...o
+        |.|...|...|.|...|
+        o1o-o-o-o-o-o1o-o
+        |.............|.|
+        o-o-o-o-o-o-o-o-w
+        |...|.....|...|..
+        f...o.....o...o..
+        |...|.....|...|..
+        o-o-o-o-o-o-o-o-o
+        |.......|.....|.|
+        o.o-o-o.o-o-o-o-o
+        |.|...|.|...|....
+        o2o-o-o2o-o-o-o-o
+        |.......|.....|.|
+        o-o-o-o-o.o-o.o-o
+        |...|...|.|.|.|..
+        o...o...o2o-o2o..
+        |...|...|.....|..
+        o-o-o-o-D-o-o-o..
+        """ }
+    Level { name: "LUNGS", rows: """
+        o-o-o-o-f-o-o-o-o
+        |.....|.|.|.....|
+        o.....o-o-o.....o
+        |.....|.|.|.....|
+        l-o-o-o-w-o-o-o-o
+        |.....|.|.|.....|
+        o.o-o1o.o.o2o-o.o
+        |.|.|.|.|.|.|.|.|
+        o.o-o.o-o-o.o-o.o
+        |.|.|.|.|.|.|.|.|
+        o1o.o.o.o.o.o.o2o
+        |.|.|.|.|.|.|.|.|
+        o.o-o.o-o-o.o-o.o
+        |.|.|.|.|.|.|.|.|
+        o.o-o1o.o.o2o-o.o
+        |.....|.|.|.....|
+        o-o-o-o-o-o-o-o-o
+        |...|...|...|...|
+        o...o...o...o...o
+        |...|...|...|...|
+        o-o-o-o-D-o-o-o-o
+        """ }
+    Level { name: "SHOULDER", rows: """
+        o-o-o-o-f-o-o-o-o
+        |.....|...|.....|
+        o.o-o.o-o-o.o-o.o
+        |.|.|.|.|.|.|.|.|
+        o1o-o1o-f-o1o-o1o
+        |.....|...|.....|
+        l-o-o-o-o-o-o-o-o
+        |.|...........|.|
+        o-o.o-o-o-o-o.o-o
+        |.|.|...|...|.|.|
+        o-o2o-o-o-o-o2o-o
+        |.|...........|.|
+        o-o-o-o-o-o-o-o-o
+        |.....|...|.....|
+        o.o-o.o-o-o.o-o.o
+        |.|.|.|.|.|.|.|.|
+        o1o-o1o-o-o1o-o1o
+        |.....|...|.....|
+        o.....o...o.....o
+        |.....|...|.....|
+        o-o-o-o-D-o-o-o-o
+        """ }
+    Level { name: "NECK", rows: """
+        o-o-o-o-f-o-o-o-o
+        |.|...........|.|
+        o-o.o-o-o-o-o.o-o
+        |.|.|...|...|.|.|
+        o-o1o-o-o-o-o1o-o
+        |.|...........|.|
+        o-o-o-l-f-o-o-o-o
+        ..|...|...|...|..
+        ..o-o-o-o-o-o-o..
+        ..|...........|..
+        ..o.o-o-o-o-o.o..
+        ..|.|...|...|.|..
+        ..o2o-o-o-o-o2o..
+        ..|...........|..
+        o-o-o-o-o-o-o-o-o
+        |.|...........|.|
+        o-o1o-o-o-o-o1o-o
+        |.|.|...|...|.|.|
+        o-o.o-o-o-o-o.o-o
+        |.|...........|.|
+        o-o-o-o-D-o-o-o-o
+        """ }
+    Level { name: "BRAIN", rows: """
+        o-o-o-o-o-o-o-o-o
+        |.......|.......|
+        o.o-o-o.o.o-o-o.o
+        |.|...|.|.|...|.|
+        w1o...o1f2o...o2o
+        |.|...|.|.|...|.|
+        o.o-o-o.o.o-o-o.o
+        |.......|.......|
+        l-o-o-o-o-o-o-o-o
+        |...|...|...|...|
+        o...o...o...o...o
+        |...|...|...|...|
+        o-o-o-o-o-o-o-o-o
+        |.......|.......|
+        o.o-o-o.o.o-o-o.o
+        |.|...|.|.|...|.|
+        o2o...o2o1o...o1o
+        |.|...|.|.|...|.|
+        o.o-o-o.o.o-o-o.o
+        |.......|.......|
+        o-o-o-o-D-o-o-o-o
+        """ }
+    Level { name: "HEART", rows: """
+        o-o-o-o-f-o-o-o-o
+        |.....|...|.....|
+        w.....o-o-o.....o
+        |.....|.|.|.....|
+        o-l-o-o-f-o-o-o-o
+        |...1...|...1...|
+        o.o-o-o.o.o-o-o.o
+        |.|...|.|.|...|.|
+        o1o-o-o.o.o-o-o1o
+        |...1...|...1...|
+        o...o-o.o.o-o...o
+        |...|.|.|.|.|...|
+        o...o-o2o2o-o...o
+        |...|.|.|.|.|...|
+        o...o-o.o.o-o...o
+        |...2...|...2...|
+        o-o-o-o-o-o-o-o-o
+        |...|...|...|...|
+        o...o...o...o...o
+        |...|...|...|...|
+        o-o-o-o-D-o-o-o-o
+        """ }
+]
+
+// The kinds of viruses.
+priv const NOBODY: u8 = 0
+/// Always comes along the shortest open way.
+priv const FOLLOWER: u8 = 1
+/// Waits at a valve, and rushes at the drop when it comes near.
+priv const LURKER: u8 = 2
+/// Goes wherever it likes, mostly straight on.
+priv const WANDERER: u8 = 3
+
+/// The most viruses in a level.
+priv const MOST_VIRUSES: u64 = 4
+
+/// Where a virus starts.
+@derive(Copy, Eq, Show)
+priv struct Nest { kind: u8, place: u64 }
+
+/// The vessels of one level, ready to play. Places count from 0, row by row.
+priv struct Vessels {
+    /// For each place, the directions that are open: before the first beat, and after it.
+    ways: [[u8; 99]; 2]
+    has_oxygen: [bool; 99]
+    start: u64
+    nests: [Nest; 4]
+}
+
+priv const LEVELS: [Vessels; 10] = [
+    read_vessels(LEVEL_TEXTS[0].rows)
+    read_vessels(LEVEL_TEXTS[1].rows)
+    read_vessels(LEVEL_TEXTS[2].rows)
+    read_vessels(LEVEL_TEXTS[3].rows)
+    read_vessels(LEVEL_TEXTS[4].rows)
+    read_vessels(LEVEL_TEXTS[5].rows)
+    read_vessels(LEVEL_TEXTS[6].rows)
+    read_vessels(LEVEL_TEXTS[7].rows)
+    read_vessels(LEVEL_TEXTS[8].rows)
+    read_vessels(LEVEL_TEXTS[9].rows)
+]
+
+priv fn read_vessels(text: str) -> Vessels {
+    let vessels = Vessels {
+        ways: [[0; 99]; 2]
+        has_oxygen: [false; 99]
+        start: PLACE_COUNT
+        nests: [Nest { kind: NOBODY, place: 0 }; 4]
+    }
+    let is_place: [bool; 99] = [false; 99]
+    let virus_count: u64 = 0
+    let y: u64 = 0
+    for line in text.lines() {
+        let row = line.trim()
+        if row.is_empty() { continue }
+        level_is_readable(y < 2 * ROWS - 1 && row.len() == 2 * COLUMNS - 1)
+        for x in 0..row.len() {
+            let mark = row.byte(x)
+            if mark == '.' { continue }
+            let place = y / 2 * COLUMNS + x / 2
+            if x % 2 == 1 || y % 2 == 1 {
+                // A way goes from the place on its left or above it to the next one.
+                level_is_readable(x % 2 + y % 2 == 1)
+                let is_across = x % 2 == 1
+                let (forth, back) = if is_across { (kit.RIGHT, kit.LEFT) } else { (kit.DOWN, kit.UP) }
+                let is_valve = mark == '1' || mark == '2'
+                level_is_readable(is_valve || mark == (if is_across { '-' } else { '|' }))
+                for beat in 0u64..2 {
+                    if is_valve && (mark == '1') != (beat == 0) { continue }
+                    vessels.ways[beat][place] |= forth
+                    vessels.ways[beat][next_place(place, forth)] |= back
+                }
+                continue
+            }
+            is_place[place] = true
+            match mark {
+                'o' => vessels.has_oxygen[place] = true
+                'D' => vessels.start = place
+                _ => {
+                    let kind = match mark { 'f' => FOLLOWER, 'l' => LURKER, 'w' => WANDERER, _ => NOBODY }
+                    level_is_readable(kind != NOBODY && virus_count < MOST_VIRUSES)
+                    vessels.nests[virus_count] = Nest { kind, place }
+                    virus_count += 1
+                }
+            }
+        }
+        y += 1
+    }
+    level_is_readable(y == 2 * ROWS - 1 && vessels.start < PLACE_COUNT)
+    for place in 0..PLACE_COUNT {
+        // No way without a place at both ends, and no place without a way.
+        level_is_readable(is_place[place] == (all_ways(vessels, place) != 0))
+    }
+    vessels
+}
+
+priv fn level_is_readable(ok: bool) requires ok {}
+
+/// The place next to this one. There has to be one.
+priv fn next_place(place: u64, direction: u8) -> u64 {
+    match direction {
+        kit.UP => place - COLUMNS
+        kit.DOWN => place + COLUMNS
+        kit.LEFT => place - 1
+        _ => place + 1
+    }
+}
+
+/// The directions from a place when all valves are open.
+priv fn all_ways(vessels: Vessels, place: u64) -> u8 { vessels.ways[0][place] | vessels.ways[1][place] }
+
+/// The directions from a place in which there is a valve.
+priv fn valves_at(vessels: Vessels, place: u64) -> u8 { vessels.ways[0][place] ^ vessels.ways[1][place] }
+
+/// Further than any place.
+priv const FAR: u8 = 255
+
+/// How many ways it is from each place to the nearest one of `starts`, or `FAR` when there is none.
+priv fn distances(ways: [u8], starts: [bool; 99]) -> [u8; 99] {
+    let found: [u8; 99] = [FAR; 99]
+    let queue: [u8; 99] = [0; 99]
+    let count: u64 = 0
+    for place in 0..PLACE_COUNT {
+        if !starts[place] { continue }
+        found[place] = 0
+        queue[count] = place.to_u8()
+        count += 1
+    }
+    let next: u64 = 0
+    while next < count {
+        let place = queue[next].to_u64()
+        next += 1
+        for direction in SIDES {
+            if ways[place] & direction == 0 { continue }
+            let other = next_place(place, direction)
+            if found[other] != FAR { continue }
+            found[other] = found[place] + 1
+            queue[count] = other.to_u8()
+            count += 1
+        }
+    }
+    found
+}
+
+priv const SIDES: [u8; 4] = [kit.UP, kit.LEFT, kit.DOWN, kit.RIGHT]
+
+priv fn only(place: u64) -> [bool; 99] {
+    let places: [bool; 99] = [false; 99]
+    places[place] = true
+    places
+}

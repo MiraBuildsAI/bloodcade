@@ -1,0 +1,292 @@
+/// How Artery looks. Nothing here changes the game.
+namespace artery
+
+priv const MIDDLE: i32 = 72
+/// How far one place is from the next, in pixels.
+priv const STEP: i32 = 16
+/// How far each of the two flaps of a valve reaches into the vessel, when it's open and when it's closed.
+priv const OPEN_FLAP: i32 = 2
+priv const CLOSED_FLAP: i32 = 6
+
+/// The vessels and the valves, and everybody who could be in one.
+priv struct Scene {
+    vessels: Vessels
+    beat: u64
+    is_closed: [bool; 99]
+    /// Steps since the last beat and until the next one.
+    since_beat: u32
+    until_beat: u32
+    runners: [Runner; 5]
+}
+
+priv fn draw_game(game: Game, stage: kit.Stage, view: kit.View, mut screen: kit.Screen) {
+    let age = if view.is_calm { 0 } else { game.age }
+    let scene = Scene {
+        vessels: game.vessels.clone()
+        beat: game.beat
+        is_closed: game.is_closed
+        since_beat: if game.beat_time == 0 || view.is_calm { 99 } else { game.beat_time }
+        until_beat: game.until_beat()
+        runners: [game.drop; 5]
+    }
+    for i in 0..MOST_VIRUSES {
+        if game.viruses[i].kind != NOBODY { scene.runners[i + 1] = game.viruses[i].runner }
+    }
+    draw_vessels(scene, mut screen)
+    for place in 0..PLACE_COUNT { if game.has_oxygen[place] { draw_oxygen(place, age, mut screen) } }
+    let drop_spot = middle_of(game.drop)
+    for virus in game.viruses {
+        if virus.kind == NOBODY || virus.mood is .Away || game.phase is .Hurt { continue }
+        draw_virus(virus, drop_spot, age, mut screen)
+    }
+    if game.phase is .Ready || game.phase is .Playing || game.phase is .Cleared {
+        let look = if game.wishes[0] != 0 { game.wishes[0] } else { game.drop.heading }
+        draw_hero(drop_spot, look, game.phase is .Cleared, age, mut screen)
+    }
+    screen.rect(kit.INK, 0, 0, kit.WIDTH, kit.BAR_HEIGHT)
+    screen.score_line(kit.SPARE, stage.score, view.best)
+    screen.spares(game.spares)
+    game.draw_words(mut screen)
+}
+
+priv fn Game.draw_words(game: Game, mut screen: kit.Screen) {
+    if game.phase is .Cleared && game.time > 20 { screen.sign("DEEP BREATH", MIDDLE, 94) }
+    if game.phase is .Ending && game.time > 30 { screen.sign("OUT OF BREATH", MIDDLE, 94) }
+    if !(game.phase is .Ready) { return }
+    let number = game.level + 1
+    let hint = match game.level { 0 => "GET ALL OXYGEN", 1 => "LOCK THEM IN", _ => "" }
+    screen.rect(kit.INK, 24, 86, 96, if hint.is_empty() { 34 } else { 46 })
+    screen.sign("LEVEL $number", MIDDLE, 86)
+    screen.text_centered(LEVEL_TEXTS[game.level.to_u64() % LEVEL_COUNT].name, 109, kit.CORAL)
+    screen.text_centered(hint, 121, kit.PEACH)
+}
+
+/// The top left corner of a place's square on the screen.
+priv fn corner_of(place: u64) -> (i32, i32) {
+    ((place % COLUMNS).to_i32() * STEP, (place / COLUMNS).to_i32() * STEP + kit.BAR_HEIGHT)
+}
+
+// ---- The vessels ----
+
+priv fn draw_vessels(scene: Scene, mut screen: kit.Screen) {
+    let vessels = scene.vessels
+    // On a beat all vessels light up.
+    let rim = if scene.since_beat < 8 { kit.CORAL } else { kit.RED }
+    screen.rect(kit.MAROON, 0, kit.BAR_HEIGHT, kit.WIDTH, kit.HEIGHT - kit.BAR_HEIGHT)
+    for place in 0..PLACE_COUNT {
+        let (x, y) = corner_of(place)
+        let ways = all_ways(vessels, place)
+        if ways == 0 {
+            screen.picture(TISSUE, x + 3, y + 3)
+            continue
+        }
+        screen.rect(rim, x + 1, y + 1, STEP - 2, STEP - 2)
+        if ways & kit.RIGHT != 0 { screen.rect(rim, x + STEP - 2, y + 1, 4, STEP - 2) }
+        if ways & kit.DOWN != 0 { screen.rect(rim, x + 1, y + STEP - 2, STEP - 2, 4) }
+    }
+    for place in 0..PLACE_COUNT {
+        let (x, y) = corner_of(place)
+        let ways = all_ways(vessels, place)
+        if ways == 0 { continue }
+        // Parts that are closed off are a little lighter.
+        let floor = if scene.is_closed[place] { kit.DUSK } else { kit.INK }
+        screen.rect(floor, x + 2, y + 2, STEP - 4, STEP - 4)
+        if ways & kit.RIGHT != 0 { screen.rect(floor, x + STEP - 2, y + 2, 4, STEP - 4) }
+        if ways & kit.DOWN != 0 { screen.rect(floor, x + 2, y + STEP - 2, STEP - 4, 4) }
+        if is_room(vessels, place) { screen.rect(floor, x + STEP - 2, y + STEP - 2, 4, 4) }
+        for (side, height) in [(kit.LEFT, kit.UP), (kit.RIGHT, kit.UP), (kit.LEFT, kit.DOWN), (kit.RIGHT, kit.DOWN)] {
+            let (dx, inner_x) = if side == kit.LEFT { (1i32, x + 2) } else { (-1i32, x + STEP - 3) }
+            let (dy, inner_y) = if height == kit.UP { (1i32, y + 2) } else { (-1i32, y + STEP - 3) }
+            if ways & (side | height) == 0 { round_corner(rim, inner_x, inner_y, dx, dy, mut screen) }
+        }
+    }
+    for place in 0..PLACE_COUNT {
+        let valves = valves_at(vessels, place)
+        for direction in [kit.RIGHT, kit.DOWN] {
+            if valves & direction != 0 { draw_valve(scene, place, direction, mut screen) }
+        }
+    }
+}
+
+/// Whether this place and the three to its right and below it are one wide room.
+priv fn is_room(vessels: Vessels, place: u64) -> bool {
+    let always = vessels.ways[0][place] & vessels.ways[1][place]
+    if always & kit.RIGHT == 0 || always & kit.DOWN == 0 { return false }
+    all_ways(vessels, place + 1) & ~valves_at(vessels, place + 1) & kit.DOWN != 0 && all_ways(vessels, place + COLUMNS) & ~valves_at(vessels, place + COLUMNS) & kit.RIGHT != 0
+}
+
+/// Rounds a corner of a vessel. `x`, `y` is its last pixel, and `dx`, `dy` go inside.
+priv fn round_corner(rim: u8, x: i32, y: i32, dx: i32, dy: i32, mut screen: kit.Screen) {
+    for (across, along) in [(0i32, 0i32), (1, 0), (0, 1)] {
+        screen.dot(rim, x + dx * across, y + dy * along)
+        screen.dot(kit.MAROON, x - dx * across, y - dy * along)
+    }
+    screen.dot(kit.MAROON, x - dx, y - dy)
+    screen.dot(rim, x, y)
+}
+
+/// The valve on the way to the right or down from a place: two flaps that meet when it's closed.
+priv fn draw_valve(scene: Scene, place: u64, direction: u8, mut screen: kit.Screen) {
+    let is_open = scene.vessels.ways[scene.beat][place] & direction != 0
+    let reach = if is_open { OPEN_FLAP } else { CLOSED_FLAP }
+    let color = kit.BONE
+    if scene.until_beat <= SOON_STEPS {
+        // It trembles before it changes.
+        let is_lit = scene.until_beat / 5 % 2 == 0
+        if is_lit { color = kit.GOLD }
+        if is_open { reach += (SOON_STEPS - scene.until_beat).to_i32() / 24 + (if is_lit { 1 } else { 0 }) }
+    }
+    if is_open && scene.since_beat < 8 { reach = CLOSED_FLAP - (scene.since_beat / 2).to_i32() }
+    // Whoever is in it holds it open.
+    let other = next_place(place, direction)
+    for runner in scene.runners {
+        if runner.from != runner.to && (runner.from == place && runner.to == other || runner.from == other && runner.to == place) { reach = OPEN_FLAP }
+    }
+    let (x, y) = corner_of(place)
+    for side in [0i32, 1] {
+        // From the wall to the middle, and the same from the other wall.
+        let hinge = if side == 0 { 1 } else { STEP - 3 }
+        let flap = if side == 0 { 3 } else { STEP - 2 - reach }
+        if direction == kit.RIGHT {
+            screen.rect(kit.PEACH, x + STEP - 2, y + hinge, 4, 2)
+            screen.rect(color, x + STEP - 1, y + flap, 2, reach - 1)
+        } else {
+            screen.rect(kit.PEACH, x + hinge, y + STEP - 2, 2, 4)
+            screen.rect(color, x + flap, y + STEP - 1, reach - 1, 2)
+        }
+    }
+}
+
+priv fn draw_oxygen(place: u64, age: u32, mut screen: kit.Screen) {
+    let (x, y) = corner_of(place)
+    // They bob, each at its own time.
+    let bob = ((age / 20 + place.to_u32() * 5) % 4 / 2).to_i32()
+    screen.picture(OXYGEN_ART, x + 6, y + 5 + bob)
+}
+
+// ---- The hero and the viruses ----
+
+/// -1, 0 or 1, for where something is.
+priv fn sign_of(way: i32) -> i32 { std.num.clamp(way, -1, 1) }
+
+/// The hero around a place on the screen. It looks where it will turn next.
+priv fn draw_hero(spot: (i32, i32), look: u8, is_happy: bool, age: u32, mut screen: kit.Screen) {
+    let (x, y) = (spot.0, spot.1 - (age / 8 % 2).to_i32())
+    screen.picture(HERO, x - 4, y - 5)
+    let way: (i32, i32) = match look { kit.LEFT => (-1, 0), kit.RIGHT => (1, 0), kit.UP => (0, -1), kit.DOWN => (0, 1), _ => (0, 0) }
+    let (across, along) = way
+    for eye in [x - 3 + across, x + 1 + across] {
+        if is_happy {
+            screen.rect(kit.INK, eye, y + 1, 3, 1)
+            screen.dot(kit.INK, eye + 1, y)
+        } else {
+            draw_eye(eye, y - 1, across, along, mut screen)
+        }
+    }
+}
+
+/// An eye of 3 by 3 pixels that looks somewhere.
+priv fn draw_eye(x: i32, y: i32, across: i32, along: i32, mut screen: kit.Screen) {
+    screen.rect(kit.BONE, x, y, 3, 3)
+    screen.rect(kit.INK, x + (across + 1) / 2, y + (along + 1) / 2, 2, 2)
+}
+
+priv fn draw_virus(virus: Virus, drop: (i32, i32), age: u32, mut screen: kit.Screen) {
+    let (x, y) = middle_of(virus.runner)
+    let art: view kit.Picture = if virus.kind == FOLLOWER { FOLLOWER_ART } else if virus.kind == LURKER { LURKER_ART } else { WANDERER_ART }
+    let is_locked = virus.mood is .Locked
+    if virus.mood is .Coming && virus.time / 6 % 2 == 0 {
+        screen.shape(art, x - 5, y - 5, kit.MAROON)
+        return
+    }
+    let shiver: i32 = if is_locked && age / 3 % 2 == 1 { 1 } else { 0 }
+    screen.picture(art, x - 5 + shiver, y - 5)
+    let is_asleep = virus.kind == LURKER && virus.rush <= REST_STEPS && !is_locked
+    let across = if virus.kind == WANDERER { if virus.runner.heading == kit.LEFT { -1 } else { 1 } } else { sign_of(drop.0 - x) }
+    let along = if virus.kind == WANDERER { 0 } else { sign_of(drop.1 - y) }
+    let height = if virus.kind == LURKER { 0 } else { -2 }
+    for eye in [x - 4, x + 1] {
+        if is_asleep { screen.rect(kit.INK, eye + shiver, y + height + 1, 3, 1) } else { draw_eye(eye + shiver, y + height, across, along, mut screen) }
+    }
+    if is_locked { draw_white_cell(x, y, virus.time, mut screen) }
+}
+
+/// The white cell that squeezes out of the wall above a virus that is locked in, and takes it in.
+priv fn draw_white_cell(x: i32, y: i32, time: u32, mut screen: kit.Screen) {
+    if time < 30 { return }
+    let size = std.num.min((time - 30).to_i32() / 5 + 2, 7)
+    let height = y - 9 + std.num.clamp((time.to_i32() - 60) / 4, 0, 9)
+    for row in (0 - size)..=size {
+        let half = size
+        while half * half + row * row > size * size + size { half -= 1 }
+        screen.rect(kit.BONE, x - half, height + row, half * 2 + 1, 1)
+    }
+    if size < 7 { return }
+    screen.rect(kit.PEACH, x - 4, height + 5, 9, 1)
+    screen.rect(kit.INK, x - 3, height - 2, 2, 2)
+    screen.rect(kit.INK, x + 2, height - 2, 2, 2)
+    let is_chewing = time / 5 % 2 == 0
+    screen.rect(kit.INK, x - 2, height + 2, 5, if is_chewing { 2 } else { 1 })
+}
+
+// ---- The picture in the menu ----
+
+/// The upper half of this level is what the menu shows.
+priv const COVER_LEVEL: u64 = 7
+/// Steps from one place to the next, and until the picture begins again.
+priv const COVER_WAY: u32 = 16
+priv const COVER_STEPS: u32 = 352
+/// When the valves close, and when they open again.
+priv const COVER_CLOSES: u32 = 150
+priv const COVER_OPENS: u32 = 326
+/// The places the drop runs along, round and round, and the ones of the virus behind it.
+priv const COVER_WAYS: [u8; 22] = [18, 19, 20, 11, 12, 13, 14, 15, 24, 25, 26, 17, 8, 7, 6, 5, 4, 3, 2, 1, 0, 9]
+priv const COVER_CHASE: [u8; 11] = [30, 29, 28, 19, 20, 11, 12, 13, 14, 15, 24]
+
+/// A drop leads a virus through a chamber, a valve shuts behind it, and a white cell comes.
+priv fn draw_cover(tick: u32, mut screen: kit.Screen) {
+    let time = tick % COVER_STEPS
+    let beat = if time >= COVER_CLOSES && time < COVER_OPENS { 1u64 } else { 0 }
+    let since = (time + COVER_STEPS - (if beat == 1 { COVER_CLOSES } else { COVER_OPENS })) % COVER_STEPS
+    let steps = if beat == 1 { COVER_OPENS - COVER_CLOSES } else { COVER_STEPS - COVER_OPENS + COVER_CLOSES }
+    let vessels = LEVELS[COVER_LEVEL].clone()
+    let drop = runner_on(COVER_WAYS, time)
+    let virus = Virus { kind: FOLLOWER, runner: runner_on(COVER_CHASE, time), ..NO_VIRUS }
+    if time < COVER_CLOSES {
+        virus.mood = .Hunting
+    } else if time < COVER_CLOSES + EATEN_STEPS {
+        virus.mood = .Locked
+        virus.time = time - COVER_CLOSES
+    } else if time >= COVER_STEPS - COMING_STEPS {
+        virus.mood = .Coming
+        virus.runner = standing(COVER_CHASE[0].to_u64())
+        virus.time = time - (COVER_STEPS - COMING_STEPS)
+    }
+    screen.shift(0, 0 - kit.BAR_HEIGHT)
+    draw_vessels(Scene { vessels: vessels.clone(), beat, is_closed: closed_places(vessels, beat), since_beat: since, until_beat: steps - since, runners: [drop, virus.runner, drop, drop, drop] }, mut screen)
+    for place in 0u64..6 * COLUMNS {
+        if vessels.has_oxygen[place] && !is_breathed(place, time) { draw_oxygen(place, tick, mut screen) }
+    }
+    let spot = middle_of(drop)
+    if !(virus.mood is .Away) { draw_virus(virus, spot, tick, mut screen) }
+    draw_hero(spot, drop.heading, false, tick, mut screen)
+    screen.shift(0, 0)
+}
+
+/// Where somebody is who runs along these places. It stops at the last one, except for the drop.
+priv fn runner_on(places: [u8], time: u32) -> Runner {
+    let i = (time / COVER_WAY).to_u64()
+    if places.len() < COVER_WAYS.len() && i + 1 >= places.len() { return standing(places[places.len() - 1].to_u64()) }
+    let (from, to) = (places[i].to_u64(), places[(i + 1) % places.len()].to_u64())
+    let heading = if to == from + 1 { kit.RIGHT } else if to > from { kit.DOWN } else if to + 1 == from { kit.LEFT } else { kit.UP }
+    Runner { from, to, heading, way: (time % COVER_WAY).to_i32() * WAY / COVER_WAY.to_i32() }
+}
+
+/// Whether the drop has taken the oxygen here a short while ago. Then new oxygen comes.
+priv fn is_breathed(place: u64, time: u32) -> bool {
+    for i in 0..COVER_WAYS.len() {
+        if COVER_WAYS[i].to_u64() != place { continue }
+        return (time + COVER_STEPS - i.to_u32() * COVER_WAY) % COVER_STEPS < COVER_STEPS / 2
+    }
+    false
+}

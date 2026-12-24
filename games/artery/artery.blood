@@ -1,0 +1,26 @@
+/// Artery: a drop that collects oxygen in vessels full of valves, and viruses that chase it. This is the
+/// whole of it as the kit sees it; the rules are in `rules.blood`.
+namespace artery
+
+impl kit.Game for Game {
+    fn about() -> kit.About {
+        kit.About {
+            id: "artery"
+            title: "Artery"
+            summary: "Collect oxygen, and let the valves lock the viruses in."
+            help: "Press a little before a corner. Each heartbeat closes the open valves and opens the others. Slip out just in time, and a virus locked in behind you gets eaten. Two at once are worth far more."
+            version: 1
+            buttons: kit.DIRECTIONS
+        }
+    }
+    fn sounds() -> Vec<kit.Tune> { game_sounds() }
+    fn music() -> kit.Tune { MUSIC.clone() }
+    fn start(seed: u32) -> Game { new_game(seed) }
+    fn step(mut game: Game, input: kit.Input, mut stage: kit.Stage) { game.advance(input, mut stage) }
+    fn draw(game: Game, stage: kit.Stage, view: kit.View, mut screen: kit.Screen) {
+        draw_game(game, stage, view, mut screen)
+    }
+    fn draw_cover(tick: u32, mut screen: kit.Screen) { draw_cover(tick, mut screen) }
+    fn add_to_hash(game: Game, mut hash: kit.Hash) { add_state(game, mut hash) }
+    fn robot(game: Game, mut random: std.rand.Rng) -> u8 { robot_buttons(game, mut random) }
+}

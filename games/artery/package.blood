@@ -1,0 +1,6 @@
+/// Artery: a drop of blood collects oxygen in the vessels of a body, and locks viruses in between valves.
+Package {
+    name: "artery"
+    version: "0.1.1"
+    deps: [Dep { name: "kit", source: .Path { path: "../../kit" }, caps: [.Fs] }]
+}

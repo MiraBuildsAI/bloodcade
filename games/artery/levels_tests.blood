@@ -1,0 +1,152 @@
+/// Checks every level: nobody is locked in for good, no oxygen is out of reach, and nobody is caught
+/// without a chance.
+namespace artery
+
+/// How many places there are in the part around a place.
+priv fn part_size(vessels: Vessels, beat: u64, place: u64) -> u64 {
+    let count: u64 = 0
+    for way in distances(vessels.ways[beat], only(place)) { if way != FAR { count += 1 } }
+    count
+}
+
+test "there is no dead end, and closed valves leave no place alone" {
+    for level in 0..LEVEL_COUNT {
+        for place in 0..PLACE_COUNT {
+            let ways = all_ways(LEVELS[level], place)
+            if ways == 0 { continue }
+            assert ways.to_u64().popcount() >= 2
+            for beat in 0u64..2 { assert LEVELS[level].ways[beat][place] != 0 }
+        }
+    }
+}
+
+test "every beat leaves one big part, small parts are closed off, and none of them twice in a row" {
+    for level in 0..LEVEL_COUNT {
+        let vessels = LEVELS[level].clone()
+        let places: u64 = 0
+        for place in 0..PLACE_COUNT { if all_ways(vessels, place) != 0 { places += 1 } }
+        let closed = [closed_places(vessels, 0), closed_places(vessels, 1)]
+        let has_closed = false
+        for beat in 0u64..2 {
+            let open_count: u64 = 0
+            let big: u64 = 0
+            for place in 0..PLACE_COUNT {
+                if all_ways(vessels, place) == 0 { continue }
+                if closed[beat][place] {
+                    has_closed = true
+                    assert part_size(vessels, beat, place) <= MOST_CLOSED && part_size(vessels, beat, place) >= 4
+                    assert !closed[1 - beat][place]
+                    continue
+                }
+                open_count += 1
+                big = part_size(vessels, beat, place)
+            }
+            // All that is not closed off hangs together.
+            assert big == open_count && big > places / 2
+        }
+        assert has_closed
+    }
+}
+
+test "every valve closes off a part when it's closed, so each one can lock a virus in" {
+    for level in 0..LEVEL_COUNT {
+        let vessels = LEVELS[level].clone()
+        for beat in 0u64..2 {
+            let closed = closed_places(vessels, beat)
+            for place in 0..PLACE_COUNT {
+                for direction in [kit.RIGHT, kit.DOWN] {
+                    if valves_at(vessels, place) & direction == 0 || vessels.ways[beat][place] & direction != 0 { continue }
+                    // In the heart, those that are closed at first only bar a way for one beat.
+                    assert closed[place] != closed[next_place(place, direction)] || (level == LEVEL_COUNT - 1 && beat == 0)
+                }
+            }
+        }
+    }
+}
+
+/// How many moves from place to place fit between two beats, at the least.
+priv fn moves_per_beat(level: u32) -> u64 {
+    let game = game_at(level, 1)
+    game.beat_steps().to_u64() * game.drop_speed().to_u64() / WAY.to_u64()
+}
+
+test "wherever the drop is and however the valves are, it can get to all oxygen" {
+    for level in 0u32..20 {
+        let vessels = LEVELS[level.to_u64() % LEVEL_COUNT].clone()
+        let moves = moves_per_beat(level)
+        assert moves > 8 && moves < 16
+        for goal in 0..PLACE_COUNT {
+            if !vessels.has_oxygen[goal] { continue }
+            // From which places, at which move of which beat, the goal can be reached. It looks back from
+            // the goal until nothing new turns up.
+            let can: [[bool; 99]; 32] = [[false; 99]; 32]
+            for moment in 0..moves * 2 { can[moment][goal] = true }
+            let has_more = true
+            while has_more {
+                has_more = false
+                for back in 0..moves * 2 {
+                    let moment = moves * 2 - 1 - back
+                    let next = (moment + 1) % (moves * 2)
+                    for place in 0..PLACE_COUNT {
+                        if can[moment][place] { continue }
+                        for direction in SIDES {
+                            if vessels.ways[moment / moves][place] & direction == 0 || !can[next][next_place(place, direction)] { continue }
+                            can[moment][place] = true
+                            has_more = true
+                            break
+                        }
+                    }
+                }
+            }
+            for moment in 0..moves * 2 {
+                for place in 0..PLACE_COUNT { assert can[moment][place] || all_ways(vessels, place) == 0 }
+            }
+        }
+    }
+}
+
+test "at the start of a level and after a lost drop, the viruses are far away" {
+    for level in 0..LEVEL_COUNT {
+        let vessels = LEVELS[level].clone()
+        let count: u64 = 0
+        let open = open_places(vessels)
+        assert open[vessels.start]
+        for nest in vessels.nests {
+            if nest.kind == NOBODY { continue }
+            count += 1
+            assert open[nest.place]
+            // With all valves open, so it holds for every beat.
+            assert distances_all(vessels, only(vessels.start))[nest.place] >= 8
+        }
+        assert count >= 1 && (level > 0 || count == 1)
+    }
+}
+
+test "a virus always comes back far away from the drop" {
+    for level in 0u32..LEVEL_COUNT.to_u32() {
+        let game = game_at(level, 1)
+        for place in 0..PLACE_COUNT {
+            if all_ways(game.vessels, place) == 0 { continue }
+            game.drop = standing(place)
+            look_around(mut game)
+            let nest = furthest_place(game, 0)
+            assert game.near_all[nest] >= 8 && open_places(game.vessels)[nest]
+        }
+    }
+}
+
+test "whatever a player does, nobody is caught in the first second" {
+    for level in 0u32..30 {
+        for seed in 0..40 {
+            let game = game_at(level, seed.to_u32())
+            let stage = kit.Stage.new(1)
+            let random = std.rand.seeded(seed)
+            game.phase = .Playing
+            for _ in 0..60 {
+                let pressed = if random.below(6) == 0 { SIDES[random.below(4)] } else { 0 }
+                game.advance(kit.Input { held: pressed, pressed }, mut stage)
+                assert game.phase is .Playing
+            }
+        }
+    }
+}

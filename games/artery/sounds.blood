@@ -1,0 +1,80 @@
+/// Every sound in Artery, as text. See `kit/tune.blood` for how to read it.
+namespace artery
+
+priv fn game_sounds() -> Vec<kit.Tune> {
+    [
+        OXYGEN.clone()
+        TICK.clone()
+        BEAT.clone()
+        LOCKED.clone()
+        EATEN.clone()
+        MANY_EATEN.clone()
+        RUSH.clone()
+        COMING.clone()
+        HURT.clone()
+        LEVEL.clone()
+        CLEARED.clone()
+        END.clone()
+    ]
+}
+
+/// A small bubble. It is heard all the time.
+priv const OXYGEN: kit.Tune = kit.tune(26, [kit.sliding_part(.Flute, 24, 9, "g5 -")])
+/// The valves are about to change.
+priv const TICK: kit.Tune = kit.tune(30, [kit.part(.Flute, 34, "c4 ."), kit.part(.Noise, 7, "c8 .")])
+/// Lub-dub.
+priv const BEAT: kit.Tune = kit.tune(60, [
+    kit.sliding_part(.Flute, 78, -7, "g2 . . d2 .")
+    kit.part(.Noise, 12, "c4 . . c3 .")
+])
+priv const LOCKED: kit.Tune = kit.tune(50, [kit.part(.Square, 26, "e4 e5 . e4 e5 ."), kit.part(.Noise, 20, "c6 c4 . . . .")])
+priv const EATEN: kit.Tune = kit.tune(48, [
+    kit.sliding_part(.Reed, 30, 4, "e4 g4 b4 e5 -")
+    kit.part(.Noise, 20, "c5 c4 . . .")
+])
+priv const MANY_EATEN: kit.Tune = kit.tune(56, [
+    kit.part(.Square, 28, "e4 g4 b4 e5 g5 b5 e6 - -")
+    kit.sliding_part(.Flute, 48, 5, "e3 - b3 - e4 - e5 - -")
+    kit.part(.Noise, 22, "c5 c4 . c5 c4 . c6 . .")
+])
+/// A lurker has seen the drop.
+priv const RUSH: kit.Tune = kit.tune(40, [kit.sliding_part(.Reed, 28, 6, "a#3 e4 a#4 -")])
+priv const COMING: kit.Tune = kit.tune(80, [kit.sliding_part(.Reed, 22, -3, "e4 d#4 e4 d#4 -")])
+priv const HURT: kit.Tune = kit.tune(70, [
+    kit.sliding_part(.Square, 38, -8, "e5 b4 g4 e4 - -")
+    kit.part(.Noise, 36, "c5 c5 c4 c3 - .")
+])
+priv const LEVEL: kit.Tune = kit.tune(100, [
+    kit.part(.Reed, 22, "e4 . g4 . b4 - - .")
+    kit.part(.Flute, 44, "e3 e3 . . e3 e3 . .")
+])
+priv const CLEARED: kit.Tune = kit.tune(80, [
+    kit.part(.Square, 26, "g4 b4 e5 g5 . e5 g#5 - - -")
+    kit.part(.Flute, 46, "e3 - b3 - e3 - e4 - - -")
+])
+priv const END: kit.Tune = kit.tune(110, [
+    kit.sliding_part(.Square, 40, -4, "e5 - d5 - b4 - g4 e4 - -")
+    kit.part(.Flute, 48, "e3 e3 . . b2 b2 . . e2 -")
+])
+
+/// A run in a minor key. The bass beats like a heart in a hurry.
+priv const MUSIC: kit.Tune = kit.tune(120, [
+    kit.part(.Reed, 11, """
+        e4 . g4 . b4 . g4 . | a4 - g4 f#4 e4 - . . | e4 . g4 . b4 . d5 . | c5 - b4 a4 b4 - . . |
+        c5 . b4 . a4 . g4 . | f#4 - g4 a4 b4 - . . | a4 . g4 . f#4 . e4 . | d#4 - f#4 - b3 - . . |
+        e4 . g4 . b4 . g4 . | a4 - g4 f#4 e4 - . . | g4 . b4 . e5 . d5 . | c5 - b4 a4 g4 - . . |
+        a4 . c5 . e5 . c5 . | b4 - g4 - e4 - . . | f#4 . a4 . g4 . f#4 . | e4 - - - . . . .
+        """)
+    kit.part(.Flute, 38, """
+        e2 e2 . . b2 . . . | e2 e2 . . b2 . . . | e2 e2 . . b2 . . . | a2 a2 . . e2 . . . |
+        a2 a2 . . e3 . . . | b2 b2 . . f#2 . . . | a2 a2 . . e3 . . . | b2 b2 . . b2 . d#3 . |
+        e2 e2 . . b2 . . . | e2 e2 . . b2 . . . | e2 e2 . . b2 . . . | a2 a2 . . e2 . . . |
+        a2 a2 . . e3 . . . | g2 g2 . . d3 . . . | b2 b2 . . f#2 . b2 . | e2 e2 . . e2 . . .
+        """)
+    kit.part(.Noise, 5, """
+        . . c8 . . . c7 . | . . c8 . . . c7 c8 | . . c8 . . . c7 . | . . c8 . . . c7 c8 |
+        . . c8 . . . c7 . | . . c8 . . . c7 c8 | . . c8 . . . c7 . | . . c8 . c7 . c7 c8 |
+        . . c8 . . . c7 . | . . c8 . . . c7 c8 | . . c8 . . . c7 . | . . c8 . . . c7 c8 |
+        . . c8 . . . c7 . | . . c8 . . . c7 c8 | . . c8 . . . c7 . | . . c8 . . . . .
+        """)
+])

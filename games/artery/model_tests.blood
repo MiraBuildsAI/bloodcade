@@ -1,0 +1,446 @@
+/// The rules of Artery once more, written to be obvious instead of fast, to compare the real game with
+/// after every step. It reads the vessels right from their text and keeps lists of things. It shares
+/// nothing with `rules.blood` but these texts, the numbers of the buttons, and how random numbers are
+/// drawn.
+///
+/// Spots count places from the top left corner. Everything else is in 256ths of a pixel, and it's 4096
+/// from one place to the next.
+namespace artery
+
+@derive(Copy, Eq, Show)
+priv struct Spot { x: i32, y: i32 }
+
+@derive(Copy, Eq, Show)
+priv struct Walker { x: i32, y: i32, from: Spot, to: Spot, heading: u8 }
+
+@derive(Copy, Eq, Show)
+priv enum Now { Ready, Playing, Hurt, Cleared, Ending, Over }
+
+@derive(Copy, Eq, Show)
+priv enum State { Hunting, Locked, Away, Coming }
+
+@derive(Copy)
+priv struct Chaser { letter: u8, walker: Walker, state: State, since: i32, returns: i32, rushing: i32, resting: i32 }
+
+priv struct Model {
+    random: std.rand.Rng
+    now: Now
+    since: i32
+    level: i32
+    played: i32
+    spares: i32
+    score: i32
+    lines: Vec<str>
+    oxygen: Vec<Spot>
+    /// The spots that are in a big part before every beat and after it, and those of them at a valve.
+    open: Vec<Spot>
+    waiting: Vec<Spot>
+    /// Whether the valves with a 2 are the open ones.
+    is_second: bool
+    since_beat: i32
+    drop: Walker
+    wishes: Vec<u8>
+    since_wish: i32
+    chasers: Vec<Chaser>
+    worth: i32
+}
+
+priv fn new_model(seed: u32, level: i32) -> Model {
+    let nobody = stand(Spot { x: 0, y: 0 })
+    let model = Model { random: std.rand.seeded(seed.to_u64()), now: .Ready, since: 0, level, played: 0, spares: 2, score: 0, lines: [], oxygen: [], open: [], waiting: [], is_second: false, since_beat: 0, drop: nobody, wishes: [], since_wish: 0, chasers: [], worth: 0 }
+    model.begin_level()
+    model
+}
+
+priv fn stand(spot: Spot) -> Walker { Walker { x: spot.x * 4096, y: spot.y * 4096, from: spot, to: spot, heading: 0 } }
+
+priv fn Model.turn(mut model: Model, now: Now) {
+    model.now = now
+    model.since = 0
+}
+
+/// Every spot with this letter, row by row.
+priv fn Model.find_letter(model: Model, letter: u8) -> Vec<Spot> {
+    [spot for spot in all_spots() if model.letter(spot.x * 2, spot.y * 2) == letter]
+}
+
+priv fn all_spots() -> Vec<Spot> {
+    let spots: Vec<Spot> = []
+    for y in 0i32..11 { for x in 0i32..9 { spots.push(Spot { x, y }) } }
+    spots
+}
+
+/// What the text says there, or a dot outside.
+priv fn Model.letter(model: Model, x: i32, y: i32) -> u8 {
+    if x < 0 || y < 0 || x > 16 || y > 20 { return '.' }
+    model.lines[y.to_u64()].byte(x.to_u64())
+}
+
+priv fn Model.begin_level(mut model: Model) {
+    model.lines = [line.trim().clone() for line in LEVEL_TEXTS[((model.level - 1) % 10).to_u64()].rows.lines() if !line.trim().is_empty()]
+    model.oxygen = model.find_letter('o')
+    model.find_open()
+    model.played = 0
+    model.begin_again()
+}
+
+priv fn Model.begin_again(mut model: Model) {
+    model.is_second = false
+    model.since_beat = 0
+    model.drop = stand(model.find_letter('D')[0])
+    model.wishes = []
+    model.chasers = []
+    for spot in all_spots() {
+        let letter = model.letter(spot.x * 2, spot.y * 2)
+        if letter != 'f' && letter != 'l' && letter != 'w' { continue }
+        let state: State = if model.level == 1 { .Away } else { .Hunting }
+        model.chasers.push(Chaser { letter, walker: stand(spot), state, since: 0, returns: 0, rushing: 0, resting: 0 })
+    }
+    model.turn(.Ready)
+}
+
+priv fn beside(spot: Spot, way: u8) -> Spot {
+    match way {
+        kit.UP => Spot { x: spot.x, y: spot.y - 1 }
+        kit.DOWN => Spot { x: spot.x, y: spot.y + 1 }
+        kit.LEFT => Spot { x: spot.x - 1, y: spot.y }
+        kit.RIGHT => Spot { x: spot.x + 1, y: spot.y }
+        _ => spot
+    }
+}
+
+priv fn back_of(way: u8) -> u8 {
+    if way == kit.UP { kit.DOWN } else if way == kit.DOWN { kit.UP } else if way == kit.LEFT { kit.RIGHT } else { kit.LEFT }
+}
+
+/// What is between a spot and the one beside it.
+priv fn Model.between(model: Model, spot: Spot, way: u8) -> u8 {
+    let other = beside(spot, way)
+    model.letter(spot.x + other.x, spot.y + other.y)
+}
+
+priv fn Model.can_go(model: Model, spot: Spot, way: u8) -> bool {
+    if way == 0 { return false }
+    let mark = model.between(spot, way)
+    mark == '-' || mark == '|' || mark == (if model.is_second { '2' } else { '1' })
+}
+
+/// How many ways it is to a spot from each of `goals`, or -1. With `all`, closed valves count as open.
+priv fn Model.ways_from(model: Model, goals: Vec<Spot>, all: bool) -> Vec<i32> {
+    let found: Vec<i32> = Vec.filled(99, -1)
+    let wave = goals.clone()
+    let far: i32 = 0
+    while !wave.is_empty() {
+        let next: Vec<Spot> = []
+        for spot in wave {
+            if found[(spot.y * 9 + spot.x).to_u64()] >= 0 { continue }
+            found[(spot.y * 9 + spot.x).to_u64()] = far
+            for way in [kit.UP, kit.DOWN, kit.LEFT, kit.RIGHT] {
+                if model.can_go(spot, way) || (all && model.between(spot, way) != '.') { next.push(beside(spot, way)) }
+            }
+        }
+        wave = next
+        far += 1
+    }
+    found
+}
+
+priv fn at(found: Vec<i32>, spot: Spot) -> i32 { found[(spot.y * 9 + spot.x).to_u64()] }
+
+/// Everything that can be reached from a spot, when that's 12 places or less.
+priv fn Model.small_part(model: Model, spot: Spot) -> Option<Vec<i32>> {
+    let found = model.ways_from([spot], false)
+    let count: u64 = 0
+    for far in found { if far >= 0 { count += 1 } }
+    if count <= 12 { .Some(found) } else { .None }
+}
+
+priv fn Model.find_open(mut model: Model) {
+    model.open = []
+    model.waiting = []
+    for spot in all_spots() {
+        model.is_second = false
+        let is_first_open = model.small_part(spot).is_none()
+        model.is_second = true
+        if !is_first_open || model.small_part(spot).is_some() { continue }
+        model.open.push(spot)
+        let has_valve = false
+        for way in [kit.UP, kit.DOWN, kit.LEFT, kit.RIGHT] {
+            let mark = model.between(spot, way)
+            if mark == '1' || mark == '2' { has_valve = true }
+        }
+        if has_valve { model.waiting.push(spot) }
+    }
+}
+
+priv fn Model.beat_length(model: Model) -> i32 { std.num.max(300 - 13 * (model.level - 1), 150) }
+
+priv fn Model.drop_pace(model: Model) -> i32 { std.num.min(205 + 5 * (model.level - 1), 250) }
+
+priv fn Model.pace_of(model: Model, chaser: Chaser) -> i32 {
+    let pace: i32 = if model.level == 1 { 52 + 48 * std.num.min(model.played, 3600) / 3600 }
+        else if model.level <= 11 { 100 + 8 * (model.level - 2) }
+        else { 172 + 5 * (model.level - 11) }
+    pace += 8 * chaser.returns
+    if chaser.letter == 'l' { pace = if chaser.rushing > 0 { pace * 5 / 4 } else { pace * 3 / 4 } }
+    std.num.min(pace, model.drop_pace() + 16)
+}
+
+priv fn advance_model(mut model: Model, pressed: u8) {
+    let way = pressed & 15
+    model.since += 1
+    match model.now {
+        .Ready => if model.since == 150 || way != 0 {
+            model.turn(.Playing)
+            model.play(way)
+        }
+        .Playing => model.play(way)
+        .Hurt => if model.since == 80 { model.begin_again() }
+        .Cleared => if model.since == 110 {
+            model.level += 1
+            if (model.level - 1) % 3 == 0 { model.spares = std.num.min(model.spares + 1, 3) }
+            model.begin_level()
+            model.turn(.Ready)
+        }
+        .Ending => if model.since == 100 { model.turn(.Over) }
+        .Over => {}
+    }
+}
+
+priv fn Model.play(mut model: Model, way: u8) {
+    model.played += 1
+    model.since_wish += 1
+    if way != 0 { model.wish(way) }
+    model.beat()
+    model.run_drop()
+    if model.oxygen.is_empty() {
+        model.score += 200
+        model.turn(.Cleared)
+        return
+    }
+    for i in 0..model.chasers.len() { model.move_chaser(i) }
+    for chaser in model.chasers {
+        if !(chaser.state is .Hunting) { continue }
+        if (chaser.walker.x - model.drop.x).abs() + (chaser.walker.y - model.drop.y).abs() >= 7 * 256 { continue }
+        if model.spares == 0 { model.turn(.Ending) } else {
+            model.spares -= 1
+            model.turn(.Hurt)
+        }
+        return
+    }
+}
+
+priv fn Model.wish(mut model: Model, way: u8) {
+    if !model.wishes.is_empty() && model.wishes[0] != way && model.since_wish < 14 {
+        model.wishes = [model.wishes[0], way]
+        return
+    }
+    model.wishes = [way]
+    model.since_wish = 0
+    let drop = model.drop
+    if drop.from == drop.to { return }
+    // On the way it already goes there, or it turns back at once.
+    if way == drop.heading { model.wishes = [] }
+    if way != back_of(drop.heading) { return }
+    let gone = (drop.x - drop.from.x * 4096).abs() + (drop.y - drop.from.y * 4096).abs()
+    if !model.can_go(drop.to, way) && gone >= 2048 { return }
+    model.drop = Walker { from: drop.to, to: drop.from, heading: way, ..drop }
+    model.wishes = []
+}
+
+priv fn Model.beat(mut model: Model) {
+    model.since_beat += 1
+    if model.since_beat < model.beat_length() { return }
+    model.since_beat = 0
+    model.is_second = !model.is_second
+    let locked: Vec<u64> = []
+    for i in 0..model.chasers.len() {
+        let chaser = model.chasers[i]
+        if !(chaser.state is .Hunting) { continue }
+        let .Some(part) = model.small_part(chaser.walker.to) else { continue }
+        if at(part, model.drop.to) < 0 { locked.push(i) }
+    }
+    if locked.is_empty() { return }
+    model.worth = 100 * locked.len().to_i32()
+    for i in locked {
+        model.chasers[i].state = .Locked
+        model.chasers[i].since = 0
+    }
+}
+
+/// Goes towards the next spot, at most so far. Gives how much is left when it gets there.
+priv fn go(mut walker: Walker, most: i32) -> i32 {
+    let (to_x, to_y) = (walker.to.x * 4096, walker.to.y * 4096)
+    let far = (to_x - walker.x).abs() + (to_y - walker.y).abs()
+    if most < far {
+        walker.x += std.num.clamp(to_x - walker.x, 0 - most, most)
+        walker.y += std.num.clamp(to_y - walker.y, 0 - most, most)
+        return 0
+    }
+    walker.x = to_x
+    walker.y = to_y
+    walker.from = walker.to
+    most - far
+}
+
+priv fn Model.run_drop(mut model: Model) {
+    let left = model.drop_pace()
+    while left > 0 {
+        if model.drop.from == model.drop.to {
+            let way: u8 = if model.can_go(model.drop.to, model.drop.heading) { model.drop.heading } else { 0 }
+            for i in 0..model.wishes.len() {
+                if !model.can_go(model.drop.to, model.wishes[i]) { continue }
+                way = model.wishes[i]
+                // This wish came true, and any before it is forgotten.
+                model.wishes = model.wishes.slice(i + 1, model.wishes.len())
+                break
+            }
+            if way == 0 { return }
+            model.drop.to = beside(model.drop.from, way)
+            model.drop.heading = way
+        }
+        left = go(mut model.drop, left)
+        if model.drop.from != model.drop.to { continue }
+        let count = model.oxygen.len()
+        model.oxygen = [spot for spot in model.oxygen if spot != model.drop.to]
+        if model.oxygen.len() < count { model.score += 5 }
+    }
+}
+
+priv fn Model.move_chaser(mut model: Model, i: u64) {
+    let chaser = model.chasers[i]
+    chaser.since += 1
+    match chaser.state {
+        .Hunting => {
+            if chaser.rushing > 0 { chaser.rushing -= 1 } else if chaser.resting > 0 { chaser.resting -= 1 }
+            let left = model.pace_of(chaser)
+            while left > 0 {
+                if chaser.walker.from == chaser.walker.to {
+                    let way = model.choose_way(i, mut chaser)
+                    if !model.can_go(chaser.walker.to, way) { break }
+                    chaser.walker.to = beside(chaser.walker.from, way)
+                    chaser.walker.heading = way
+                }
+                left = go(mut chaser.walker, left)
+            }
+        }
+        .Locked => {
+            let _ = go(mut chaser.walker, model.pace_of(chaser))
+            if chaser.since == 100 {
+                model.score += model.worth
+                chaser.state = .Away
+                chaser.since = 0
+            }
+        }
+        .Away => if chaser.since == (if model.level == 1 && chaser.returns == 0 { 900 } else { 480 }) {
+            let from_drop = model.ways_from([model.drop.to], true)
+            let best = model.drop.to
+            for spot in model.open { if at(from_drop, spot) > at(from_drop, best) && !model.has_follower(spot, i) { best = spot } }
+            chaser = Chaser { letter: chaser.letter, walker: stand(best), state: .Coming, since: 0, returns: chaser.returns + 1, rushing: 0, resting: 0 }
+        }
+        .Coming => if chaser.since == 90 {
+            chaser.state = .Hunting
+            chaser.since = 0
+        }
+    }
+    model.chasers[i] = chaser
+}
+
+/// Whether a follower, but not number `me`, is at a spot or on its way there.
+priv fn Model.has_follower(model: Model, spot: Spot, me: u64) -> bool {
+    for i in 0..model.chasers.len() {
+        let chaser = model.chasers[i]
+        if i == me || chaser.letter != 'f' || chaser.walker.to != spot { continue }
+        if chaser.state is .Hunting || chaser.state is .Coming { return true }
+    }
+    false
+}
+
+/// The first way of up, left, down and right that leads nearer to where the numbers are smaller. A
+/// follower doesn't go where another one is.
+priv fn Model.way_nearer(model: Model, found: Vec<i32>, spot: Spot, all: bool, follower: Option<u64>) -> u8 {
+    for way in [kit.UP, kit.LEFT, kit.DOWN, kit.RIGHT] {
+        if !model.can_go(spot, way) && !(all && model.between(spot, way) != '.') { continue }
+        if follower is .Some(me) && model.has_follower(beside(spot, way), me) { continue }
+        if at(found, beside(spot, way)) == at(found, spot) - 1 { return way }
+    }
+    0
+}
+
+priv fn Model.way_to_drop(model: Model, spot: Spot, follower: Option<u64>) -> u8 {
+    let drop = model.drop
+    if spot == drop.to {
+        let is_taken = if follower is .Some(me) { model.has_follower(drop.from, me) } else { false }
+        return if drop.from == drop.to || is_taken { 0 } else { back_of(drop.heading) }
+    }
+    let open = model.ways_from([drop.to], false)
+    if at(open, spot) > 0 { return model.way_nearer(open, spot, false, follower) }
+    model.way_nearer(model.ways_from([drop.to], true), spot, true, follower)
+}
+
+/// Where a virus wants to go. It may be closed there.
+priv fn Model.choose_way(mut model: Model, i: u64, mut chaser: Chaser) -> u8 {
+    let spot = chaser.walker.to
+    if chaser.letter == 'f' { return model.way_to_drop(spot, .Some(i)) }
+    if chaser.letter == 'l' {
+        if chaser.rushing == 0 && chaser.resting == 0 {
+            let far = at(model.ways_from([model.drop.to], false), spot)
+            if far >= 0 && far <= 4 {
+                chaser.rushing = 120
+                chaser.resting = 180
+            }
+        }
+        if chaser.rushing > 0 { return model.way_to_drop(spot, .None) }
+        return model.way_nearer(model.ways_from(model.waiting, true), spot, true, .None)
+    }
+    let heading = chaser.walker.heading
+    let straight = model.can_go(spot, heading)
+    if straight && model.random.below(4) > 0 { return heading }
+    let sides = [way for way in [kit.UP, kit.LEFT, kit.DOWN, kit.RIGHT] if model.can_go(spot, way) && way != heading && way != back_of(heading)]
+    if !sides.is_empty() { return sides[model.random.below(sides.len())] }
+    if straight { heading } else { back_of(heading) }
+}
+
+/// Compares everything there is.
+priv fn check_model(model: Model, game: Game, stage: kit.Stage) {
+    assert stage.score.to_i32() == model.score
+    assert game.level.to_i32() + 1 == model.level && game.spares.to_i32() == model.spares
+    match model.now {
+        .Ready => assert game.phase is .Ready
+        .Playing => assert game.phase is .Playing
+        .Hurt => assert game.phase is .Hurt
+        .Cleared => assert game.phase is .Cleared
+        .Ending => assert game.phase is .Ending && !stage.is_over()
+        .Over => assert stage.outcome() is .Lost
+    }
+    assert game.beat == (if model.is_second { 1 } else { 0 }) && game.beat_time.to_i32() == model.since_beat
+    check_walker(model.drop, game.drop)
+    let wishes: [u8; 2] = [0; 2]
+    for i in 0..model.wishes.len() { wishes[i] = model.wishes[i] }
+    assert wishes == game.wishes
+    assert game.left.to_u64() == model.oxygen.len()
+    for spot in model.oxygen { assert game.has_oxygen[(spot.y * 9 + spot.x).to_u64()] }
+    for i in 0..MOST_VIRUSES {
+        let virus = game.viruses[i]
+        assert (virus.kind != NOBODY) == (i < model.chasers.len())
+        if virus.kind == NOBODY { continue }
+        let chaser = model.chasers[i]
+        assert virus.kind == (match chaser.letter { 'f' => FOLLOWER, 'l' => LURKER, _ => WANDERER })
+        assert virus.returns == chaser.returns && virus.rush.to_i32() == chaser.rushing + chaser.resting
+        match chaser.state {
+            .Hunting => assert virus.mood is .Hunting
+            .Locked => assert virus.mood is .Locked && game.worth.to_i32() == model.worth
+            .Away => assert virus.mood is .Away
+            .Coming => assert virus.mood is .Coming
+        }
+        if !(chaser.state is .Away) { check_walker(chaser.walker, virus.runner) }
+        // Two followers never run as one.
+        assert virus.kind != FOLLOWER || virus.mood is .Locked || virus.mood is .Away || !is_taken(game, i, virus.runner.to)
+    }
+}
+
+priv fn check_walker(walker: Walker, runner: Runner) {
+    assert spot_of(runner) == (walker.x, walker.y)
+    assert runner.from.to_i32() == walker.from.y * 9 + walker.from.x && runner.to.to_i32() == walker.to.y * 9 + walker.to.x
+    assert runner.heading == walker.heading
+}

@@ -1,0 +1,86 @@
+/// Every picture in Artery, as text. The letters are the colors in `kit/colors.blood`.
+namespace artery
+
+/// The color of each kind of virus, for what flies off when it's eaten.
+priv const VIRUS_COLORS: [u8; 4] = [kit.INK, kit.GREEN, kit.BLUE, kit.GOLD]
+
+/// The hero, without its eyes.
+priv const HERO: kit.Picture = kit.picture("""
+    ....o....
+    ...oo....
+    ...ooo...
+    ..ooooo..
+    .opooooo.
+    opoooooor
+    opoooooor
+    oooooooor
+    .ooooorr.
+    ..rrrrr..
+    """)
+
+// The viruses, without their eyes. Their shapes can't be mixed up, whatever their colors look like.
+
+/// Round and full of spikes.
+priv const FOLLOWER_ART: kit.Picture = kit.picture("""
+    ..g..g..g..
+    ...ggggg...
+    g.ggggggg.g
+    .ggggggggg.
+    .ggggggggg.
+    ggggggggggb
+    .ggggggggb.
+    .gggkkkggb.
+    g.ggggbbb.b
+    ...bbbbb...
+    ..b..b..b..
+    """)
+
+/// Flat, with two claws.
+priv const LURKER_ART: kit.Picture = kit.picture("""
+    ...........
+    .bb.....bb.
+    bb.b...b.bb
+    b...bbb...b
+    b.bbbbbbb.b
+    bbbbbbbbbbb
+    bbbbbbbbbbb
+    bbbbbbbbbbb
+    .bbbkkkbbb.
+    ..bbbbbbb..
+    ..b.b.b.b..
+    """)
+
+/// A curl with a tail.
+priv const WANDERER_ART: kit.Picture = kit.picture("""
+    ....yyyy...
+    ..yyyyyyyy.
+    .yyyyyyyyyy
+    .yyyyyyyyyy
+    .yyyyyyyyyy
+    .yyyyyyyyyo
+    ..yykkkyyoo
+    y..yyyyyoo.
+    yy...oooo..
+    .yyyooo....
+    ..yyo......
+    """)
+
+priv const OXYGEN_ART: kit.Picture = kit.picture("""
+    .bb..
+    bwbb.
+    bbbwb
+    ..bbb
+    """)
+
+/// Fat cells in the tissue between the vessels.
+priv const TISSUE: kit.Picture = kit.picture("""
+    ...ddd....
+    ..d...d...
+    .d.....dd.
+    .d.....d.d
+    .d.....d.d
+    ..d...d..d
+    ...ddd..d.
+    ....d..d..
+    .....dd...
+    """)
