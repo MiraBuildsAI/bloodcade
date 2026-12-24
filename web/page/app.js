@@ -6,8 +6,10 @@ const $ = id => document.getElementById(id)
 const WIDTH = 144, HEIGHT = 192, COVER_HEIGHT = 96, CONTROL_SIZE = 29, SAMPLE_RATE = 24000
 // The same numbers as in kit/buttons.blood.
 const UP = 1, DOWN = 2, LEFT = 4, RIGHT = 8, FIRE = 16, EXTRA = 32, PAUSE = 64
+// A and D are the same as the arrows, except in a game for two. There they are the second player's.
+const SECOND = 128
 const KEYS = {
-  ArrowUp: UP, KeyW: UP, ArrowDown: DOWN, KeyS: DOWN, ArrowLeft: LEFT, KeyA: LEFT, ArrowRight: RIGHT, KeyD: RIGHT,
+  ArrowUp: UP, KeyW: UP, ArrowDown: DOWN, KeyS: DOWN, ArrowLeft: LEFT, KeyA: LEFT | SECOND, ArrowRight: RIGHT, KeyD: RIGHT | SECOND,
   Space: FIRE, Enter: FIRE, NumpadEnter: FIRE, KeyX: FIRE, ShiftLeft: EXTRA, ShiftRight: EXTRA, KeyC: EXTRA, KeyZ: EXTRA, KeyP: PAUSE, Escape: PAUSE,
 }
 // The same numbers as in web/page.blood.
@@ -93,7 +95,7 @@ document.querySelector('h1').append(icon(0, 4), label('bloodcade', innerWidth < 
 
 const games = []
 while (blood.bc_find_game(page, games.length)) {
-  const game = { number: games.length, id: readText(TEXT.id), title: readText(TEXT.title), help: readText(TEXT.help), keys: readText(TEXT.keys), hasTaps: blood.bc_has_taps(page) }
+  const game = { number: games.length, id: readText(TEXT.id), title: readText(TEXT.title), help: readText(TEXT.help), keys: readText(TEXT.keys), needsNoRoom: blood.bc_needs_no_room(page) }
   const card = document.createElement('button')
   card.type = 'button'
   card.className = 'card'
@@ -321,9 +323,9 @@ const layout = () => {
   let scale = isWide ? scaleIn(width - 2 * 150, height) : scaleIn(width, height - bar - below), hasPad = isTouch && !!current.pad
   if (isTouch && !count) {
     // Without big buttons, swiping is enough. The pad may make the picture a little smaller, but not much.
-    // Whoever taps the picture needs no other room.
+    // Whoever does everything on the picture needs no other room.
     const larger = isWide ? scaleIn(width - 2 * 60, height) : scaleIn(width, height - bar)
-    if (current.hasTaps || scale < larger * 0.75) { scale = larger; hasPad = false }
+    if (current.needsNoRoom || scale < larger * 0.75) { scale = larger; hasPad = false }
   }
   const room = isWide ? Math.min((width - WIDTH * scale / ratio) / 2, height - 100) : height - bar - HEIGHT * scale / ratio
   for (const { canvas } of current.actions) canvas.dataset.size = count > 1 ? (room > 190 ? 3 : room > 165 ? 2.7 : room > 138 ? 2.2 : 2) : room > 110 ? 3.3 : 2.7
@@ -386,25 +388,19 @@ addEventListener('keyup', event => { if (KEYS[event.code]) blood.bc_key(page, KE
 
 // What a finger does, with the same numbers as in web/page.blood.
 const LANDS = 0, MOVES = 1, LIFTS = 2, LEAVES = 3, RIGHT_BUTTON = 4
-let finger
 const isControl = target => target.closest('button, #pad, #actions, #panel')
 const moveFinger = (phase, event) => {
   const box = $('screen').getBoundingClientRect()
-  blood.bc_finger(page, phase, event.clientX - box.x, event.clientY - box.y, box.width / WIDTH)
+  blood.bc_finger(page, event.pointerId, phase, event.clientX - box.x, event.clientY - box.y, box.width / WIDTH)
 }
 $('play').addEventListener('pointerdown', event => {
-  if (finger !== undefined || isControl(event.target)) return
   // On a Mac, a click with Control is a right click.
-  if (event.button === 2 || event.ctrlKey) return moveFinger(RIGHT_BUTTON, event)
-  finger = event.pointerId
-  moveFinger(LANDS, event)
+  if (!isControl(event.target)) moveFinger(event.button === 2 || event.ctrlKey ? RIGHT_BUTTON : LANDS, event)
 })
-addEventListener('pointermove', event => { if (event.pointerId === finger) moveFinger(MOVES, event) })
-for (const name of ['pointerup', 'pointercancel']) addEventListener(name, event => {
-  if (event.pointerId !== finger) return
-  finger = undefined
-  moveFinger(name === 'pointerup' ? LIFTS : LEAVES, event)
-})
+// Which fingers count is up to `Page.move_finger`. It doesn't know those that landed on a control.
+addEventListener('pointermove', event => { if (current) moveFinger(MOVES, event) })
+addEventListener('pointerup', event => moveFinger(LIFTS, event))
+addEventListener('pointercancel', event => moveFinger(LEAVES, event))
 
 /// Calls `move` for each thumb on a control: when it lands, moves and lifts.
 const watchThumbs = (element, move) => {
@@ -441,13 +437,16 @@ $('play').addEventListener('touchmove', event => event.preventDefault(), { passi
 $('play').addEventListener('gesturestart', event => event.preventDefault())
 $('play').addEventListener('contextmenu', event => event.preventDefault())
 
-let hadGamepad = false
-const readGamepad = () => {
-  const found = navigator.getGamepads?.().find(gamepad => gamepad?.connected)
-  if (!found && !hadGamepad) return
-  hadGamepad = !!found
-  const down = found ? found.buttons.slice(0, 16).reduce((bits, button, i) => bits | button.pressed << i, 0) : 0
-  blood.bc_gamepad(page, down, found?.axes[0] ?? 0, found?.axes[1] ?? 0)
+let gamepadCount = 0
+const readGamepads = () => {
+  const found = navigator.getGamepads?.().filter(gamepad => gamepad?.connected).slice(0, 2) ?? []
+  // One that was just taken away lets go of everything.
+  for (let player = 0; player < Math.max(found.length, gamepadCount); player++) {
+    const { buttons = [], axes = [] } = found[player] ?? {}
+    const down = buttons.slice(0, 16).reduce((bits, button, i) => bits | button.pressed << i, 0)
+    blood.bc_gamepad(page, player, down, axes[0] ?? 0, axes[1] ?? 0)
+  }
+  gamepadCount = found.length
 }
 
 // Whoever still hammers a button when the game ends doesn't mean the button that just appeared.
@@ -522,7 +521,7 @@ addEventListener('pointerup', wakeAudio)
 // ---- Every frame ----
 
 const showFrame = time => {
-  readGamepad()
+  readGamepads()
   frame = blood.bc_frame(page, time, pixelsAt, PIXEL_BYTES / 4)
   const mode = frame & 3
   if (frame & CHANGED) screen.putImageData(image(HEIGHT), 0, 0)

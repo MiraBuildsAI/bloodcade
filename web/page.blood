@@ -23,12 +23,16 @@ pub struct Page {
     priv screen: kit.Screen
     priv buttons: kit.Buttons
     priv swipe: kit.Swipe
-    priv drag: kit.Drag
+    /// Which finger is down for each player, by the browser's number, and what it drags. Only a game
+    /// for two has the second one.
+    priv fingers: [Option<i32>; 2]
+    priv drags: [kit.Drag; 2]
     priv pointer: kit.Pointer
     /// Whether a long press has counted since the page last asked.
     priv has_long_press: bool
     priv clock: kit.Clock
-    priv gamepad: u8
+    /// What was down on each player's gamepad.
+    priv gamepads: [u8; 2]
     /// The buttons that were down in the last step.
     priv held: u8
     /// Buttons that went down while no game was running, for moving around the page.
@@ -49,6 +53,8 @@ pub struct Page {
     priv scores: kit.Scores
     /// How the last game ended.
     pub score: u32
+    /// The second player's points while two are playing, and after it.
+    priv second_score: Option<u32>
     priv place: Option<u64>
     priv has_won: bool
     priv error: Option<kit.ReplayError>
@@ -94,11 +100,12 @@ pub fn new_page(is_calm: bool) -> Page {
         screen: kit.Screen.new()
         buttons: kit.Buttons.new()
         swipe: kit.Swipe.new()
-        drag: kit.Drag.new()
+        fingers: [.None; 2]
+        drags: [kit.Drag.new(); 2]
         pointer: kit.Pointer.new()
         has_long_press: false
         clock: kit.Clock.new()
-        gamepad: 0
+        gamepads: [0; 2]
         held: 0
         pressed: 0
         sounds: 0
@@ -111,6 +118,7 @@ pub fn new_page(is_calm: bool) -> Page {
         replay_text: ""
         scores: kit.Scores.new()
         score: 0
+        second_score: .None
         place: .None
         has_won: false
         error: .None
@@ -161,6 +169,7 @@ priv fn play_round<G: kit.Game + std.Storable>(mut page: Page, steps: u32) {
         if page.mode is .Paused { break }
         play_step(mut page, mut round)
     }
+    page.second_score = round.second_score()
     round.draw(kit.View { best: page.scores.top(), is_calm: page.is_calm, finger: page.pointer.finger() }, mut page.screen)
     if page.mode is .Paused | .Over { page.screen.dim() }
     std.hot.box_put(page.round, move round)
@@ -193,8 +202,8 @@ priv fn play_step<G: kit.Game>(mut page: Page, mut round: kit.Round<G>) {
     }
     let is_fast = page.is_watching && page.held & kit.GAME_BUTTONS != 0
     for _ in 0..if is_fast { FAST_REPLAY } else { 1 } {
-        let (held, drag, tap) = page.next_input()
-        round.step(held, drag, tap)
+        let (held, drag, tap, second_drag) = page.next_input()
+        round.step(held, drag, tap, second_drag)
         page.sounds |= round.stage().sounds()
         if round.stage().is_over() {
             finish_round(mut page, round)
@@ -206,10 +215,12 @@ priv fn play_step<G: kit.Game>(mut page: Page, mut round: kit.Round<G>) {
 priv fn finish_round<G: kit.Game>(mut page: Page, round: kit.Round<G>) {
     page.mode = .Over
     page.score = round.stage().score
+    page.second_score = round.second_score()
     page.has_won = round.stage().outcome() is .Won
     page.place = .None
     if page.is_watching { return }
-    page.place = page.scores.add(page.score)
+    // Points against each other are no score to beat.
+    if page.second_score.is_none() { page.place = page.scores.add(page.score) }
     page.replay_text = if round.to_replay() is .Some(replay) { replay.to_str() } else { "" }
 }
 
@@ -226,29 +237,40 @@ priv fn Page.take_pressed(mut page: Page) -> u8 {
     pressed
 }
 
-/// What the game gets to see: the buttons, how far a finger drags and where it taps. It's the player's
-/// input, or the replay's.
-priv fn Page.next_input(mut page: Page) -> (u8, i8, Option<kit.Tap>) {
+/// What the game gets to see: the buttons, how far a finger drags, where it taps, and how far the
+/// second player's drags. It's the players' input, or the replay's.
+priv fn Page.next_input(mut page: Page) -> (u8, i8, Option<kit.Tap>, i8) {
     if page.is_watching && page.replay is .Some(replay) {
         let held = page.reader.take_step(replay)
-        return (held, page.reader.drag(), page.reader.tap())
+        return (held, page.reader.drag(), page.reader.tap(), page.reader.second_drag())
     }
-    let drag: i8 = if page.playing.has_drag { page.drag.take_step() } else { 0 }
+    let drag: i8 = if page.playing.has_drag { page.drags[0].take_step() } else { 0 }
+    let second_drag: i8 = if page.playing.has_second { page.drags[1].take_step() } else { 0 }
     if page.pointer.wait_step() { page.has_long_press = true }
-    (page.held, drag, page.pointer.take_step())
+    (page.held, drag, page.pointer.take_step(), second_drag)
 }
 
 /// Whether there is a game with this number. If so, `about_text` tells what it is.
 pub fn Page.find_game(mut page: Page, game: u32) -> bool { ask_game(game, mut page, .About) }
 
-/// Whether a finger taps places on the picture of the game that was found last. Then that's all it
-/// needs to play it.
+/// Whether a finger taps places on the picture of the game that was found last.
 pub fn Page.has_taps(page: Page) -> bool { page.about.has_taps }
+
+/// Whether two can play the game that was found last.
+pub fn Page.has_second(page: Page) -> bool { page.about.has_second }
+
+/// Whether fingers on the picture do all there is to do in the game that was found last. Then it needs
+/// no room beside or below it.
+pub fn Page.needs_no_room(page: Page) -> bool { page.has_taps() || page.has_second() }
 
 /// Starts a game, or starts it over. `scores` is the text saved for it.
 pub fn Page.start(mut page: Page, game: u32, seed: u32, scores: [u8]) -> bool {
+    // After a game for two, the next one is for two as well.
+    let is_for_two = page.second_score.is_some() && page.game == game
     page.is_watching = false
-    page.begin(game, seed, scores)
+    if !page.begin(game, seed, scores) { return false }
+    if is_for_two { page.buttons.tap(.Second, kit.SECOND_LANDS) }
+    true
 }
 
 /// Starts to play a replay. False when it can't be, and then `error_text` says why.
@@ -304,6 +326,7 @@ priv fn Page.begin(mut page: Page, game: u32, seed: u32, scores: [u8]) -> bool {
 pub fn Page.close(mut page: Page) {
     if page.round != 0 { let _ = ask_game(page.game, mut page, .Close) }
     page.round = 0
+    page.second_score = .None
     page.mode = .Idle
     page.is_watching = false
     page.forget_buttons()
@@ -321,7 +344,8 @@ pub fn Page.pause(mut page: Page, is_paused: bool) {
 
 priv fn Page.forget_buttons(mut page: Page) {
     page.buttons.release_all()
-    page.drag = kit.Drag.new()
+    // When one of two players pauses, the other one's finger may stay where it is and go on later.
+    for drag in mut page.drags { if page.playing.has_second { drag.forget() } else { drag = kit.Drag.new() } }
     page.pointer = kit.Pointer.new()
     page.has_long_press = false
     page.held = 0
@@ -329,20 +353,55 @@ priv fn Page.forget_buttons(mut page: Page) {
     page.sounds = 0
 }
 
-/// Takes in how the gamepad is now. Only a button that changed counts, so one that is still held
-/// after it closed a game doesn't press something in the menu.
-pub fn Page.read_gamepad(mut page: Page, pressed: u32, x: f32, y: f32) {
-    let now = kit.read_gamepad(pressed, x, y, page.gamepad)
-    let changed = now ^ page.gamepad
-    page.gamepad = now
+/// Lets go of everything, when the browser no longer tells what the player does.
+pub fn Page.release_all(mut page: Page) {
+    page.buttons.release_all()
+    page.fingers = [.None; 2]
+}
+
+/// Takes in how a gamepad is now, the first player's or with `player` 1 the second one's. Only a button
+/// that changed counts, so one that is still held after it closed a game doesn't press something in the
+/// menu.
+pub fn Page.read_gamepad(mut page: Page, pressed: u32, x: f32, y: f32, player: u32 = 0) {
+    if player > 1 || (player == 1 && !page.playing.has_second) { return }
+    let source: kit.Source = if player == 0 { .Gamepad } else { .Second }
+    let before = page.gamepads[player.to_u64()]
+    let now = kit.read_gamepad(pressed, x, y, before)
+    page.gamepads[player.to_u64()] = now
     for i in 0u32..8 {
         let button = (1u32 << i).to_u8()
-        if changed & button == 0 { continue }
-        if button != kit.LOWEST { page.buttons.press(.Gamepad, button, now & button != 0) }
-        else if now & button != 0 { page.buttons.press(.Gamepad, page.main_button(), true) }
+        if (now ^ before) & button == 0 { continue }
+        if button != kit.LOWEST { page.press(source, button, now & button != 0) }
+        else if now & button != 0 { page.press(source, page.main_button(), true) }
         // It may have meant something else when it went down.
-        else { page.buttons.press(.Gamepad, page.playing.main | kit.FIRE, false) }
+        else { page.press(source, page.playing.main | kit.FIRE, false) }
     }
+}
+
+/// A key that stands for one of the buttons. A and D come with `player` 1, because they are the second
+/// player's left and right in a game for two. In the others they are the same as the arrows.
+pub fn Page.press_key(mut page: Page, button: u8, is_down: bool, player: u32 = 0) {
+    let is_apart = player == 1 && page.playing.has_second && !(page.mode is .Idle)
+    page.press(if is_apart { .Second } else { .Keyboard }, button, is_down)
+}
+
+/// A key, or a button of a gamepad. While a game for two is played, each player has only left and right
+/// of their own.
+priv fn Page.press(mut page: Page, source: kit.Source, button: u8, is_down: bool) {
+    let is_second = source is .Second
+    if !is_down {
+        // It may have gone down in the game or outside of it.
+        page.buttons.press(source, if is_second { button | second_button(button) } else { button }, false)
+        return
+    }
+    let is_apart = page.playing.has_second && page.mode is .Running && !page.is_watching
+    let meant = if !is_apart { button } else if is_second { second_button(button) } else { button & (kit.LEFT | kit.RIGHT | kit.PAUSE) }
+    page.buttons.press(source, meant, true)
+}
+
+/// What a button means for the second player, or 0.
+priv fn second_button(button: u8) -> u8 {
+    match button { kit.LEFT => kit.SECOND_LEFT, kit.RIGHT => kit.SECOND_RIGHT, kit.PAUSE => kit.PAUSE, _ => 0 }
 }
 
 /// A thumb on one of the big buttons. They are only for the game, so a late press after its end
@@ -351,7 +410,7 @@ pub fn Page.press_action(mut page: Page, button: u8, is_down: bool) {
     if page.mode is .Running || !is_down { page.buttons.press(.Action, button, is_down) }
 }
 
-/// What the lowest button of a gamepad means, and a tap on the picture.
+/// What the lowest button of a gamepad means, and a tap on the picture. It can be 0, for nothing.
 priv fn Page.main_button(page: Page) -> u8 { if page.mode is .Running { page.playing.main } else { kit.FIRE } }
 
 // What a finger does, in the numbers that JavaScript uses.
@@ -365,8 +424,10 @@ priv const RIGHT_BUTTON: u32 = 4
 
 /// A finger or a mouse on the picture, `x`, `y` from its top left corner on the page. In a game that
 /// wants that it drags or taps, and in the others it swipes. One pixel of the game is `size` wide on
-/// the page.
-pub fn Page.move_finger(mut page: Page, phase: u32, x: f32, y: f32, size: f32) {
+/// the page. `finger` is the browser's number for it: only one finger counts at a time, or one for each
+/// player in a game for two.
+pub fn Page.move_finger(mut page: Page, phase: u32, x: f32, y: f32, size: f32, finger: i32 = 0) {
+    let .Some(player) = page.player_of(phase, y / size, finger) else { return }
     if page.is_watching {
         // Whoever watches holds the picture to go faster.
         page.buttons.press(.Finger, kit.FIRE, page.mode is .Running && phase <= FINGER_MOVES)
@@ -379,16 +440,35 @@ pub fn Page.move_finger(mut page: Page, phase: u32, x: f32, y: f32, size: f32) {
     if phase == RIGHT_BUTTON { return }
     if phase == FINGER_LANDS {
         page.swipe.start(x, y)
-        page.drag.start(x / size)
+        page.drags[player].start(x / size)
+        if player == 1 && page.mode is .Running { page.buttons.tap(.Second, kit.SECOND_LANDS) }
     }
     let is_done = page.playing.has_single_swipes && page.swipe.has_moved()
     let direction = page.swipe.move_to(x, y)
-    if page.playing.has_drag { page.drag.move_to(x / size) }
+    if page.playing.has_drag { page.drags[player].move_to(x / size) }
     else if direction != 0 && !is_done { page.buttons.tap(.Finger, direction) }
     if phase <= FINGER_MOVES { return }
-    page.drag.finish()
+    page.drags[player].finish()
     let has_tapped = page.swipe.finish()
     if has_tapped && phase == FINGER_LIFTS { page.buttons.tap(.Finger, page.main_button()) }
+}
+
+/// Whose finger this is: 0 for the first player and 1 for the second, or `.None` when it doesn't count.
+/// The half of the picture where it lands decides, and it stays with that player until it lifts.
+priv fn Page.player_of(mut page: Page, phase: u32, y: f32, finger: i32) -> Option<u64> {
+    if phase == FINGER_LANDS || phase == RIGHT_BUTTON {
+        let player: u64 = if page.playing.has_second && y < kit.HEIGHT.to_f32() / 2.0 { 1 } else { 0 }
+        if page.fingers[player].is_some() { return .None }
+        if phase == FINGER_LANDS { page.fingers[player] = .Some(finger) }
+        return .Some(player)
+    }
+    for player in 0..2 {
+        if page.fingers[player] == .Some(finger) {
+            if phase != FINGER_MOVES { page.fingers[player] = .None }
+            return .Some(player)
+        }
+    }
+    .None
 }
 
 /// A finger or a mouse in a game with taps, at a place in the screen's own pixels.
@@ -469,11 +549,17 @@ pub fn Page.replay_text(page: Page) -> str { page.replay_text.clone() }
 
 /// How the last game went, in a word or two.
 pub fn Page.result_title(page: Page) -> str {
-    if page.is_watching { "End of the replay" } else if page.has_won { "You did it!" } else { "Game over" }
+    if page.is_watching { return "End of the replay" }
+    if page.second_score.is_some() { return if page.has_won { "Bottom wins!" } else { "Top wins!" } }
+    if page.has_won { "You did it!" } else { "Game over" }
 }
 
 /// How the last game went, in a sentence.
 pub fn Page.result_text(page: Page) -> str {
+    if page.second_score is .Some(second) {
+        let winner = if page.has_won { "bottom" } else { "top" }
+        return "${page.score} to $second${if page.is_watching { " for the $winner." } else { "." }}"
+    }
     let points = if page.score == 1 { "1 point" } else { "${page.score} points" }
     if page.is_watching { return "$points." }
     match page.place {
@@ -489,7 +575,10 @@ pub fn Page.error_text(page: Page) -> str {
 }
 
 /// What to call a file with the replay. It has only small letters, digits and dashes before its ending.
-priv fn Page.file_name(page: Page) -> str { "bloodcade-${page.playing.id}-${page.score}.txt" }
+priv fn Page.file_name(page: Page) -> str {
+    let second = if page.second_score is .Some(points) { "-$points" } else { "" }
+    "bloodcade-${page.playing.id}-${page.score}$second.txt"
+}
 
 // The texts that JavaScript can ask for, by number.
 priv const TEXT_ID: u32 = 0

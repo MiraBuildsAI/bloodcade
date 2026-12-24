@@ -206,7 +206,7 @@ test "a gamepad button that is still held doesn't count again in the menu" {
 }
 
 /// All games, in the order of the menu.
-priv const GAMES: [str; 7] = ["vein", "clot", "platelet", "scan", "swarm", "artery", "mitosis"]
+priv const GAMES: [str; 8] = ["vein", "clot", "platelet", "scan", "swarm", "artery", "mitosis", "pulse"]
 
 /// A finger that lands on a pixel of the game, stays for some steps and lifts. One pixel is two wide on
 /// the page.
@@ -536,7 +536,7 @@ test "nothing a finger did before the start or in a pause moves anything later" 
 
 test "the lowest button of a gamepad means the game's main button, and choosing in a menu" {
     let visit = visit()
-    for (id, main) in [("vein", kit.FIRE), ("clot", kit.UP), ("platelet", kit.FIRE), ("scan", kit.FIRE), ("swarm", kit.FIRE), ("artery", kit.FIRE), ("mitosis", kit.FIRE)] {
+    for (id, main) in [("vein", kit.FIRE), ("clot", kit.UP), ("platelet", kit.FIRE), ("scan", kit.FIRE), ("swarm", kit.FIRE), ("artery", kit.FIRE), ("mitosis", kit.FIRE), ("pulse", 0)] {
         assert visit.page.start(number_of(id), 5, "")
         visit.page.read_gamepad(1, 0.0, 0.0)
         wait(mut visit, 2)
@@ -567,6 +567,7 @@ test "each game shows only the controls it uses" {
         ("swarm", 0, 0)
         ("artery", kit.DIRECTIONS, 0)
         ("mitosis", kit.DIRECTIONS, 0)
+        ("pulse", 0, 0)
     ] {
         assert page.find_game(number_of(id))
         assert page.about.pad() == pad && page.about.actions.len() == actions
@@ -658,4 +659,273 @@ test "the best scores are kept in order and told in words" {
     visit.page.scores = kit.Scores.from_bytes("scores1 50 40")
     visit.page.place = .None
     assert visit.page.text(TEXT_RESULT) == "1 point. Your best is 50."
+}
+
+// ---- Two players ----
+
+/// A step in a replay: the buttons, and how far each of the two fingers dragged.
+@derive(Copy, Eq, Show)
+priv struct Step { held: u8, drag: i8, second_drag: i8 }
+
+priv fn steps_of(replay: kit.Replay) -> Vec<Step> {
+    let reader = kit.ReplayReader.new()
+    let all: Vec<Step> = []
+    for _ in 0..replay.steps {
+        let held = reader.take_step(replay)
+        assert reader.tap().is_none()
+        all.push(Step { held, drag: reader.drag(), second_drag: reader.second_drag() })
+    }
+    all
+}
+
+/// Whether the two fingers dragged so far in the whole game. The last part of a pixel stays behind.
+priv fn have_dragged(steps: [Step], first: i32, second: i32) -> bool {
+    let ways = (0i32, 0i32)
+    for step in steps {
+        ways.0 += step.drag.to_i32()
+        ways.1 += step.second_drag.to_i32()
+    }
+    (ways.0 - first).abs() <= 1 && (ways.1 - second).abs() <= 1
+}
+
+/// A page with a game of Pulse that has just begun.
+priv fn visit_pulse() -> Visit {
+    let visit = visit()
+    assert visit.page.start(number_of("pulse"), 5, "scores1 70")
+    wait(mut visit, 2)
+    visit
+}
+
+/// Finger number `finger` at a pixel of the game.
+priv fn point_at(mut visit: Visit, finger: i32, phase: u32, x: i32, y: i32) {
+    visit.page.move_finger(phase, x.to_f32() * 2.0, y.to_f32() * 2.0, 2.0, finger)
+}
+
+/// A finger that moves 20 pixels to the right in ten steps, so that it drags 26, or as much to the left.
+priv fn slide(mut visit: Visit, finger: i32, x: i32, y: i32, way: i32) {
+    for i in 1i32..=10 {
+        point_at(mut visit, finger, FINGER_MOVES, x + i * 2 * way, y)
+        wait(mut visit, 1)
+    }
+}
+
+test "each half of the picture has a finger of its own, both at the same time" {
+    let visit = visit_pulse()
+    point_at(mut visit, 11, FINGER_LANDS, 40, 150)
+    point_at(mut visit, 12, FINGER_LANDS, 100, 40)
+    for i in 1i32..=10 {
+        point_at(mut visit, 11, FINGER_MOVES, 40 + i * 2, 150)
+        point_at(mut visit, 12, FINGER_MOVES, 100 - i * 4, 40)
+        wait(mut visit, 1)
+    }
+    // One lifts, and the other one goes on.
+    point_at(mut visit, 11, FINGER_LIFTS, 60, 150)
+    slide(mut visit, 12, 60, 40, 1)
+    // The first one comes back while the second one stays where it is.
+    point_at(mut visit, 13, FINGER_LANDS, 5, 170)
+    slide(mut visit, 13, 5, 170, 1)
+    point_at(mut visit, 13, FINGER_LIFTS, 25, 170)
+    point_at(mut visit, 12, FINGER_LIFTS, 80, 40)
+    let steps = steps_of(played(mut visit)?)
+    assert have_dragged(steps, 52, -26)
+    let both: u32 = 0
+    let buttons: u8 = 0
+    for step in steps {
+        if step.drag != 0 && step.second_drag != 0 { both += 1 }
+        buttons |= step.held
+    }
+    // Landing in the upper half is what makes it a game for two. Nothing else is pressed.
+    assert both == 10 && buttons == kit.SECOND_LANDS
+}
+
+test "a third finger does nothing, and a finger stays with its paddle in the other half" {
+    let visit = visit_pulse()
+    point_at(mut visit, 1, FINGER_LANDS, 40, 180)
+    point_at(mut visit, 2, FINGER_LANDS, 40, 20)
+    for (finger, y) in [(3i32, 170i32), (4, 30)] {
+        point_at(mut visit, finger, FINGER_LANDS, 20, y)
+        slide(mut visit, finger, 20, y, 1)
+        point_at(mut visit, finger, FINGER_LIFTS, 40, y)
+    }
+    // The first one slides through the second one's half, and back.
+    slide(mut visit, 1, 40, 10, 1)
+    // Then another one can't take its place there or here, because it's still down.
+    point_at(mut visit, 5, FINGER_LANDS, 20, 180)
+    slide(mut visit, 5, 20, 180, 1)
+    slide(mut visit, 2, 40, 190, -1)
+    slide(mut visit, 1, 60, 10, 1)
+    let steps = steps_of(played(mut visit)?)
+    assert have_dragged(steps, 52, -26)
+    let landings: u32 = 0
+    for i in 1..steps.len() { if steps[i].held & ~steps[i - 1].held != 0 { landings += 1 } }
+    assert landings == 1
+}
+
+test "a phone that cancels all touches lets go of both paddles" {
+    let visit = visit_pulse()
+    point_at(mut visit, 1, FINGER_LANDS, 40, 180)
+    point_at(mut visit, 2, FINGER_LANDS, 40, 20)
+    slide(mut visit, 1, 40, 180, 1)
+    slide(mut visit, 2, 40, 20, 1)
+    point_at(mut visit, 1, FINGER_LEAVES, 60, 180)
+    point_at(mut visit, 2, FINGER_LEAVES, 60, 20)
+    slide(mut visit, 1, 60, 180, 1)
+    slide(mut visit, 2, 60, 20, 1)
+    // Both can land again, also with the same numbers.
+    point_at(mut visit, 2, FINGER_LANDS, 100, 180)
+    point_at(mut visit, 1, FINGER_LANDS, 100, 20)
+    slide(mut visit, 2, 100, 180, -1)
+    // The page lost its focus, and nobody said that the fingers lifted.
+    visit.page.release_all()
+    slide(mut visit, 2, 80, 180, -1)
+    point_at(mut visit, 6, FINGER_LANDS, 40, 180)
+    slide(mut visit, 6, 40, 180, 1)
+    assert have_dragged(steps_of(played(mut visit)?), 26, 26)
+}
+
+test "a pause of one player doesn't take the other one's paddle away" {
+    let visit = visit_pulse()
+    point_at(mut visit, 1, FINGER_LANDS, 40, 180)
+    point_at(mut visit, 2, FINGER_LANDS, 40, 20)
+    slide(mut visit, 1, 40, 180, 1)
+    visit.page.pause(true)
+    // What happens now moves nothing, and the paddle doesn't jump later either.
+    point_at(mut visit, 2, FINGER_LIFTS, 40, 20)
+    slide(mut visit, 1, 60, 180, 1)
+    visit.page.pause(false)
+    wait(mut visit, 5)
+    slide(mut visit, 1, 80, 180, -1)
+    assert have_dragged(steps_of(played(mut visit)?), 0, 0)
+}
+
+test "in a game for two, A and D are the second player's, and in the others they are the arrows" {
+    // A key that goes down for five steps: a button, 1 for A and D, and what it means.
+    let keys: [(u8, u32, u8); 7] = [
+        (kit.LEFT, 0, kit.LEFT), (kit.RIGHT, 0, kit.RIGHT)
+        (kit.LEFT, 1, kit.SECOND_LEFT), (kit.RIGHT, 1, kit.SECOND_RIGHT)
+        // These would be the second player's, so they do nothing.
+        (kit.UP, 0, 0), (kit.DOWN, 0, 0), (kit.EXTRA, 0, 0)
+    ]
+    for (button, player, meant) in keys {
+        let visit = visit_pulse()
+        visit.page.press_key(button, true, player)
+        wait(mut visit, 5)
+        assert visit.page.held == meant
+        visit.page.press_key(button, false, player)
+        wait(mut visit, 2)
+        assert visit.page.held == 0
+        // Paused, they all move around the panel.
+        visit.page.pause(true)
+        visit.page.press_key(button, true, player)
+        wait(mut visit, 2)
+        assert visit.page.take_menu_buttons() == button
+        visit.page.press_key(button, false, player)
+        // In another game there is no difference.
+        assert visit.page.start(number_of("swarm"), 5, "")
+        wait(mut visit, 2)
+        visit.page.press_key(button, true, player)
+        wait(mut visit, 2)
+        assert visit.page.held == button
+        visit.page.press_key(button, false, player)
+        wait(mut visit, 2)
+        assert visit.page.held == 0
+    }
+    // Both players at once, and one lets go.
+    let visit = visit_pulse()
+    visit.page.press_key(kit.LEFT, true)
+    visit.page.press_key(kit.LEFT, true, 1)
+    wait(mut visit, 3)
+    assert visit.page.held == kit.LEFT | kit.SECOND_LEFT
+    visit.page.press_key(kit.LEFT, false, 1)
+    wait(mut visit, 3)
+    assert visit.page.held == kit.LEFT
+}
+
+test "a second gamepad is the second player's, and in games for one it does nothing" {
+    // The numbers are the bits of the browser: 14 and 15 are left and right, 9 pauses, 0 is the lowest.
+    let visit = visit_pulse()
+    visit.page.read_gamepad(1 << 14, 0.0, 0.0)
+    visit.page.read_gamepad(1 << 15, 0.0, 0.0, 1)
+    wait(mut visit, 3)
+    assert visit.page.held == kit.LEFT | kit.SECOND_RIGHT
+    visit.page.read_gamepad(0, 0.0, 0.0, 1)
+    wait(mut visit, 2)
+    assert visit.page.held == kit.LEFT
+    visit.page.read_gamepad(1 << 12 | 1 << 1 | 1, 0.0, 0.0)
+    visit.page.read_gamepad(1 << 12 | 1 << 1 | 1, 0.0, 0.0, 1)
+    wait(mut visit, 5)
+    assert visit.page.held == 0
+    visit.page.read_gamepad(0, 0.0, 0.0, 1)
+    visit.page.read_gamepad(1 << 9, 0.0, 0.0, 1)
+    wait(mut visit, 2)
+    assert visit.page.mode is .Paused
+    visit.page.read_gamepad(0, 0.0, 0.0)
+    visit.page.read_gamepad(0, 0.0, 0.0, 1)
+    let _ = visit.page.take_menu_buttons()
+    visit.page.read_gamepad(1, 0.0, 0.0, 1)
+    wait(mut visit, 2)
+    assert visit.page.take_menu_buttons() == kit.FIRE
+    assert visit.page.start(number_of("swarm"), 5, "")
+    visit.page.read_gamepad(1 << 14, 0.0, 0.0, 1)
+    wait(mut visit, 3)
+    assert visit.page.held == 0
+}
+
+test "two players get no best score but a winner, and play again as two" {
+    let visit = visit_pulse()
+    point_at(mut visit, 9, FINGER_LANDS, 40, 20)
+    wait(mut visit, 2)
+    point_at(mut visit, 9, FINGER_LIFTS, 40, 20)
+    visit.page.play_robot(100_000)
+    assert visit.page.mode is .Over
+    let .Some(second) = visit.page.second_score else { fail NotFound {} }
+    let first = visit.page.score
+    assert (first == 7) != (second == 7) && first <= 7 && second <= 7
+    assert visit.page.text(TEXT_SCORES) == "scores1 70"
+    assert visit.page.text(TEXT_RESULT_TITLE) == (if first == 7 { "Bottom wins!" } else { "Top wins!" })
+    assert visit.page.text(TEXT_RESULT) == "$first to $second."
+    assert visit.page.text(TEXT_FILE_NAME) == "bloodcade-pulse-$first-$second.txt"
+    let replay = visit.page.text(TEXT_REPLAY)
+    let hash = visit.page.state_hash()
+
+    // The next one is for two at once, and starting over in the middle too.
+    for _ in 0..2 {
+        assert visit.page.start(number_of("pulse"), 6, "scores1 70")
+        wait(mut visit, 3)
+        assert visit.page.second_score == .Some(0)
+        visit.page.pause(true)
+        wait(mut visit, 2)
+    }
+    // Another game doesn't take that for a button of its own.
+    assert visit.page.start(number_of("swarm"), 6, "")
+    for _ in 0..4 {
+        wait(mut visit, 1)
+        assert visit.page.held == 0
+    }
+    // From the menu it's for one again.
+    assert visit.page.start(number_of("pulse"), 6, "scores1 70")
+    point_at(mut visit, 9, FINGER_LANDS, 40, 20)
+    wait(mut visit, 2)
+    assert visit.page.second_score == .Some(0)
+    visit.page.close()
+    assert visit.page.start(number_of("pulse"), 6, "scores1 70")
+    wait(mut visit, 300)
+    assert visit.page.second_score.is_none()
+
+    assert visit.page.watch(replay, "scores1 70")
+    // Whoever watches holds the picture to go faster, wherever they touch it.
+    point_at(mut visit, 3, FINGER_LANDS, 40, 20)
+    while visit.page.mode is .Running { wait(mut visit, 1) }
+    assert visit.page.state_hash() == hash && visit.page.text(TEXT_SCORES) == "scores1 70"
+    assert visit.page.text(TEXT_RESULT) == "$first to $second for the ${if first == 7 { "bottom" } else { "top" }}."
+}
+
+test "alone, a game of Pulse keeps its best score" {
+    let visit = visit_pulse()
+    visit.page.play_robot(100_000)
+    assert visit.page.mode is .Over && visit.page.second_score.is_none()
+    let score = visit.page.score
+    assert score > 1000 && visit.page.text(TEXT_SCORES) == "scores1 $score 70"
+    assert visit.page.text(TEXT_FILE_NAME) == "bloodcade-pulse-$score.txt"
+    assert visit.page.text(TEXT_RESULT_TITLE) == "Game over"
 }

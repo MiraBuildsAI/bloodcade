@@ -26,11 +26,10 @@ pub fn c_find_game(handle: u64, game: u32) -> bool {
     std.hot.with_box_mut<Page, bool>(handle) { mut page => page.find_game(game) }
 }
 
-/// Whether a finger does all there is to do in the game that was found last by tapping the picture. Then
-/// it needs no room beside or below it.
-@export("bc_has_taps")
-pub fn c_has_taps(handle: u64) -> bool {
-    std.hot.with_box_mut<Page, bool>(handle) { mut page => page.has_taps() }
+/// Whether the game that was found last needs no room for thumbs, see `Page.needs_no_room`.
+@export("bc_needs_no_room")
+pub fn c_needs_no_room(handle: u64) -> bool {
+    std.hot.with_box_mut<Page, bool>(handle) { mut page => page.needs_no_room() }
 }
 
 /// The best score in a saved text.
@@ -128,15 +127,17 @@ pub fn c_action(handle: u64, button: u32, is_down: bool) {
     std.hot.with_box_mut<Page, ()>(handle) { mut page => page.press_action((button & 63).to_u8(), is_down) }
 }
 
-/// A key that stands for one of the buttons.
+/// A key that stands for one of the buttons, and 128 more for A and D, see `Page.press_key`.
 @export("bc_key")
 pub fn c_key(handle: u64, button: u32, is_down: bool) {
-    std.hot.with_box_mut<Page, ()>(handle) { mut page => page.buttons.press(.Keyboard, (button & 127).to_u8(), is_down) }
+    std.hot.with_box_mut<Page, ()>(handle) { mut page =>
+        page.press_key((button & 127).to_u8(), is_down, button >> 7)
+    }
 }
 
 @export("bc_release_all")
 pub fn c_release_all(handle: u64) {
-    std.hot.with_box_mut<Page, ()>(handle) { mut page => page.buttons.release_all() }
+    std.hot.with_box_mut<Page, ()>(handle) { mut page => page.release_all() }
 }
 
 /// A finger on the round pad, at `x`, `y` from its middle in parts of its radius. `is_down` is false
@@ -150,13 +151,14 @@ pub fn c_pad(handle: u64, x: f32, y: f32, is_down: bool) {
 
 /// A finger on the picture, see `Page.move_finger`.
 @export("bc_finger")
-pub fn c_finger(handle: u64, phase: u32, x: f32, y: f32, size: f32) {
-    std.hot.with_box_mut<Page, ()>(handle) { mut page => page.move_finger(phase, x, y, size) }
+pub fn c_finger(handle: u64, finger: i32, phase: u32, x: f32, y: f32, size: f32) {
+    std.hot.with_box_mut<Page, ()>(handle) { mut page => page.move_finger(phase, x, y, size, finger) }
 }
 
+/// How the first gamepad is now, or with `player` 1 the second one.
 @export("bc_gamepad")
-pub fn c_gamepad(handle: u64, pressed: u32, x: f32, y: f32) {
-    std.hot.with_box_mut<Page, ()>(handle) { mut page => page.read_gamepad(pressed, x, y) }
+pub fn c_gamepad(handle: u64, player: u32, pressed: u32, x: f32, y: f32) {
+    std.hot.with_box_mut<Page, ()>(handle) { mut page => page.read_gamepad(pressed, x, y, player) }
 }
 
 /// Gets sound number `sound` of a game ready, or its music for -1, and says how many samples it has.
